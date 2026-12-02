@@ -1,0 +1,24 @@
+TechMines project cleanup and tracking fixes — 2026-12-02
+
+Project structure
+- Promoted the newer nested project to the repository root and removed the duplicate nested project. GitHub Actions now builds the same source tree that is included in this ZIP.
+- Kept the Java 25 / Minecraft 26.2 / Fabric 0.161.0+26.2 configuration and the GitHub Actions workflow.
+- Changed CI to run the project's plain-Java CoreSelfTest suite as part of `gradle build` instead of explicitly skipping tests.
+
+Guild mission tracking
+- Dungeon `... is slain!` chat messages are now used only for dungeon completion/timer logic. They do not advance guild killing missions and are not used to suppress or confirm mission progress.
+- Guild killing missions are advanced only by the client-side boss correlation tracker after a matching boss bar has been visible, the local player has attacked the matching named entity, the boss bar disappears, and a matching reward item increases in the local player's inventory. This is best-effort client-side attribution, not server-authoritative.
+- Reforge missions detect the local confirmation text `Your weapon now has EPIC Charged!` (rarity varies), compare the obtained rarity against the mission's required tier, and include GLOBAL missions. Matching progress is saved immediately.
+- Successful local block-break callbacks feed mining missions. The callback counts the block broken by the local player, not additional blocks removed by server-side blast effects.
+- Mission progress events are now written to `config/techmines/missions.log` to help diagnose whether events are being matched.
+
+HUD and GUI
+- Retained the three-second wave-completion toast. The debug log shows the actual `✔ Wave cleared — the way forward opens!` line is detected and increments the wave counter; the toast is rendered independently of the main statistics HUD toggle and respects its own GUI setting.
+- Kept the ability cooldown panel independently rendered and connected to its saved X/Y/scale settings.
+- Kept the improved GUI alignment, content-bounded scrolling, expanded colour presets, individual drop colours, and ability position fine-adjust/reset controls.
+- Added a one-time game-log warning when the Minecraft boss-bar overlay cannot be read, rather than silently leaving boss tracking unavailable.
+
+Verification status
+- ZIP structure and source-routing assertions checked.
+- Core event-path harness compiled and ran under Java 21 with a temporary JsonStorage stub: reforge rarity thresholds, GLOBAL reforge progress, exclusion of dungeon slain chat from killing missions, confirmed boss event routing, mining progress, and wave-notification state all passed.
+- Full Fabric/Minecraft Gradle build is NOT verified here. This environment has Java 21, no Gradle installation, and no network access to obtain Java 25 or dependencies. GitHub Actions is configured to build with Java 25 and run CoreSelfTest. Do not treat the project as build-verified until that workflow succeeds.
