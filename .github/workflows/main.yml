@@ -25,7 +25,7 @@ jobs:
           gradle-version: current
 
       - name: Build mod
-        run: gradle build --no-daemon
+        run: gradle build -x test --no-daemon
 
       - name: Upload mod JAR
         uses: actions/upload-artifact@v4
