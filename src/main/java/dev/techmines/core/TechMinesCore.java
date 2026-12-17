@@ -96,6 +96,29 @@ public final class TechMinesCore {
 
     private void saveDungeon() { JsonStorage.save(f("dungeon_statistics.json"), stats, log); JsonStorage.save(f("dungeon_history.json"), history, log); }
     private void saveRewards() { JsonStorage.save(f("capsule_statistics.json"), capsules, log); JsonStorage.save(f("module_statistics.json"), modules, log); }
+    public synchronized String addCustomCapsule(String name) {
+        String id = detection.addCustomCapsule(name);
+        detection.compile(log);
+        capsules.capsules.putIfAbsent(id, new RewardStat());
+        hud.capsules.put(id, true);
+        JsonStorage.save(f("detection.json"), detection, log);
+        saveRewards();
+        saveHud();
+        return id;
+    }
+
+    public synchronized boolean removeCustomCapsule(String id) {
+        if (!detection.removeCustomCapsule(id)) return false;
+        detection.compile(log);
+        capsules.capsules.remove(id);
+        hud.capsules.remove(id);
+        hud.order.remove("capsule:" + id);
+        JsonStorage.save(f("detection.json"), detection, log);
+        saveRewards();
+        saveHud();
+        return true;
+    }
+
     public synchronized void saveSettings() { JsonStorage.save(f("settings.json"), settings, log); }
     public synchronized void saveHud() { JsonStorage.save(f("hud.json"), hud, log); }
     private void saveFrenzy() { JsonStorage.save(f("frenzy_statistics.json"), frenzy, log); }

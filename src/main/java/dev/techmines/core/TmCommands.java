@@ -25,6 +25,7 @@ public final class TmCommands {
         if (a.length < 2 || a[1].equalsIgnoreCase("help")) return help();
         switch (a[1].toLowerCase(Locale.ROOT)) {
             case "stats", "status" -> out.addAll(core.summary());
+            case "capsule", "capsules" -> customCapsule(a, core, out);
             case "hud" -> hud(a, core, out);
             case "timer" -> {
                 String s = a.length > 2 ? a[2].toLowerCase(Locale.ROOT) : "";
@@ -263,6 +264,34 @@ public final class TmCommands {
         out.add(T + id + " " + (now ? "\u00A7aSHOWN" : "\u00A7cHIDDEN"));
     }
 
+    private static void customCapsule(String[] a, TechMinesCore core, List<String> out) {
+        if (a.length < 3) {
+            out.add(T + "Usage: /tm capsule add <name> | list | remove <id>");
+            return;
+        }
+        String op = a[2].toLowerCase(Locale.ROOT);
+        if (op.equals("list")) {
+            out.add(T + "Registered capsules: " + String.join(", ", core.detection.capsuleNames.values()));
+            return;
+        }
+        if (op.equals("add")) {
+            if (a.length < 4) { out.add(T + "Usage: /tm capsule add <exact capsule name>"); return; }
+            String name = String.join(" ", java.util.Arrays.copyOfRange(a, 3, a.length));
+            try {
+                String id = core.addCustomCapsule(name);
+                out.add(T + "Added " + core.detection.displayName(id) + " (id: " + id + "). Detection and HUD tracking enabled.");
+            } catch (IllegalArgumentException e) { out.add(T + e.getMessage()); }
+            return;
+        }
+        if (op.equals("remove")) {
+            if (a.length < 4) { out.add(T + "Usage: /tm capsule remove <id>"); return; }
+            String id = String.join("_", java.util.Arrays.copyOfRange(a, 3, a.length)).toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_]+", "_");
+            out.add(T + (core.removeCustomCapsule(id) ? "Removed custom capsule " + id : "Could not remove " + id + " (unknown or built-in capsule)."));
+            return;
+        }
+        out.add(T + "Usage: /tm capsule add <name> | list | remove <id>");
+    }
+
     private static void capsule(String[] a, TechMinesCore core, List<String> out) {
         HudSettings h = core.hud;
         if (a.length < 4) { out.add(T + "Usage: /tm hud capsule <id|all> on|off   ids: " + String.join(", ", core.capsules.capsules.keySet())); return; }
@@ -323,6 +352,7 @@ public final class TmCommands {
         List<String> l = new ArrayList<>();
         l.add(T + "Commands (you can also type /techmines):");
         l.add("  \u00A7e/tm stats\u00A77 - show your totals");
+        l.add("  \u00A7e/tm capsule add <name>\u00A77 - register a custom capsule; /tm capsule list");
         l.add("  \u00A7e/tm hud on|off\u00A77 - HUD (key J too)   \u00A7e/tm hud elements\u00A77 - list what can be shown");
         l.add("  \u00A7e/tm hud show|hide <element>\u00A77   \u00A7e/tm hud capsule <id|all> on|off");
         l.add("  \u00A7e/tm hud pos <x> <y>\u00A77  \u00A7e/tm hud anchor topleft|topright|bottomleft|bottomright");

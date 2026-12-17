@@ -51,6 +51,29 @@ public class DetectionConfig {
         return c;
     }
 
+
+    /** Adds a user-defined capsule using an exact, case-insensitive name match. */
+    public String addCustomCapsule(String name) {
+        String clean = TextUtil.collapse(name == null ? "" : name).trim();
+        if (clean.isEmpty()) throw new IllegalArgumentException("Capsule name cannot be empty");
+        String id = clean.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "_").replaceAll("^_+|_+$", "");
+        if (id.isEmpty()) throw new IllegalArgumentException("Capsule name needs at least one letter or number");
+        if (capsuleTypes.containsKey(id)) throw new IllegalArgumentException("That capsule is already registered: " + displayName(id));
+        capsuleTypes.put(id, new ArrayList<>(List.of("(?<![\\p{L}\\p{N}])" + Pattern.quote(clean) + "(?![\\p{L}\\p{N}])")));
+        capsuleNames.put(id, clean);
+        return id;
+    }
+
+    public boolean removeCustomCapsule(String id) {
+        if (id == null || !capsuleTypes.containsKey(id)) return false;
+        // Built-in capsule definitions are retained; custom IDs are marked by their exact-name pattern.
+        if (List.of("haunted", "cyber", "credit", "5star", "6star", "evolution", "galaxy").contains(id)) return false;
+        capsuleTypes.remove(id);
+        capsuleNames.remove(id);
+        typeCompiled.remove(id);
+        return true;
+    }
+
     public String displayName(String id) {
         if (!capsuleNames.containsKey(id) && id.matches("\\d+star")) return id.replace("star", "") + "-Star Capsule";
         return capsuleNames.getOrDefault(id, TextUtil.title(id) + " Capsule");

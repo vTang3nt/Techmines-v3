@@ -37,6 +37,7 @@ public final class CoreSelfTest {
         Path dir = Files.createTempDirectory("tm");
         try {
             parsing();
+            customCapsuleCommands(dir);
             spoofing(dir);
             dungeonFlow(dir);
             drops(dir);
@@ -92,9 +93,27 @@ public final class CoreSelfTest {
             var d = RewardDetector.parse(ChatLine.of(cs[0]), cfg, true).orElse(null);
             check(d != null && d.kind() == RewardDetector.Kind.CAPSULE && cs[1].equals(d.typeId()) && d.player().equalsIgnoreCase(ME), "capsule type " + cs[1]);
         }
+        String customId = cfg.addCustomCapsule("Gumdrop Capsule");
+        cfg.compile(x -> {});
+        var custom = RewardDetector.parse(ChatLine.of("RARE DROP! vTangent has looted Gumdrop Capsule (1 in 250)"), cfg, true).orElse(null);
+        check(customId.equals("gumdrop_capsule") && custom != null && custom.typeId().equals(customId), "user-added capsule detection");
         var d5 = RewardDetector.parse(ChatLine.of(cases[0][0]), cfg, true).get();
         check(d5.stars() == 5 && d5.chance().equals("1 in 50"), "stars and chance extracted");
         check(RewardDetector.parse(ChatLine.of("[\u2605374] MVP Star \u00BB RARE DROP! vTangent has looted 5-STAR CAPSULE (1 in 50)"), cfg, true).isEmpty(), "ranked chat spoof of drop rejected");
+    }
+
+    static void customCapsuleCommands(Path base) throws Exception {
+        var core = mk(base.resolve("custom-capsule-command"), new FakeClock());
+        var added = cmd(core, "tm capsule add Gumdrop Capsule");
+        check(added.toString().contains("gumdrop_capsule"), "custom capsule command adds a normalized ID");
+        check(Boolean.TRUE.equals(core.hud.capsules.get("gumdrop_capsule")), "custom capsule is enabled on the HUD");
+        var drop = RewardDetector.parse(ChatLine.of("RARE DROP! vTangent has looted Gumdrop Capsule (1 in 250)"), core.detection, true).orElse(null);
+        check(drop != null && drop.typeId().equals("gumdrop_capsule"), "custom capsule command enables drop detection");
+        check(cmd(core, "tm capsule list").toString().contains("Gumdrop Capsule"), "custom capsule appears in the list");
+        check(cmd(core, "tm capsule add Gumdrop Capsule").toString().contains("already registered"), "duplicate custom capsule is rejected");
+        check(cmd(core, "tm capsule remove gumdrop_capsule").toString().contains("Removed"), "custom capsule can be removed");
+        check(RewardDetector.parse(ChatLine.of("RARE DROP! vTangent has looted Gumdrop Capsule"), core.detection, true).isEmpty(), "removed custom capsule no longer matches");
+        core.shutdown();
     }
 
     static void spoofing(Path base) throws Exception {

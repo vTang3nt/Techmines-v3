@@ -43,10 +43,60 @@ final class Reflect {
         return null;
     }
 
-    /** Calls a method by name and argument count; throws if it does not exist or fails. */
+    /** Finds the overload whose parameter types actually accept the supplied arguments. */
+    static Method method(Class<?> type, String name, Object... args) {
+        Method best = null;
+        int bestScore = -1;
+        for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+            for (Method m : c.getDeclaredMethods()) {
+                if (!m.getName().equals(name) || m.getParameterCount() != args.length) continue;
+                int score = compatibilityScore(m.getParameterTypes(), args);
+                if (score > bestScore) { best = m; bestScore = score; }
+            }
+        }
+        for (Method m : type.getMethods()) {
+            if (!m.getName().equals(name) || m.getParameterCount() != args.length) continue;
+            int score = compatibilityScore(m.getParameterTypes(), args);
+            if (score > bestScore) { best = m; bestScore = score; }
+        }
+        if (best != null) best.setAccessible(true);
+        return best;
+    }
+
+    private static int compatibilityScore(Class<?>[] parameters, Object[] args) {
+        int score = 0;
+        for (int i = 0; i < parameters.length; i++) {
+            Class<?> parameter = parameters[i];
+            Object argument = args[i];
+            if (argument == null) {
+                if (parameter.isPrimitive()) return -1;
+                continue;
+            }
+            Class<?> actual = argument.getClass();
+            if (parameter == actual) score += 4;
+            else if (parameter.isPrimitive() && primitiveWrapper(parameter) == actual) score += 4;
+            else if (parameter.isAssignableFrom(actual)) score += 2;
+            else return -1;
+        }
+        return score;
+    }
+
+    private static Class<?> primitiveWrapper(Class<?> type) {
+        if (type == boolean.class) return Boolean.class;
+        if (type == byte.class) return Byte.class;
+        if (type == short.class) return Short.class;
+        if (type == int.class) return Integer.class;
+        if (type == long.class) return Long.class;
+        if (type == float.class) return Float.class;
+        if (type == double.class) return Double.class;
+        if (type == char.class) return Character.class;
+        return type;
+    }
+
+    /** Calls the best matching overload; throws if no compatible method exists or it fails. */
     static Object call(Object target, String name, Object... args) {
-        Method m = method(target.getClass(), name, args.length);
-        if (m == null) throw new IllegalStateException("no method " + name + "/" + args.length + " on " + target.getClass().getName());
+        Method m = method(target.getClass(), name, args);
+        if (m == null) throw new IllegalStateException("no compatible method " + name + "/" + args.length + " on " + target.getClass().getName());
         try { return m.invoke(target, args); }
         catch (Exception e) { throw new IllegalStateException("call " + name + " failed: " + e, e); }
     }

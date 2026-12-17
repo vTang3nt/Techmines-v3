@@ -25,7 +25,14 @@ The existing `/tm` commands, dungeon tracking, drop counters, Dungeon Frenzy tra
 
 Use Java 25 and run `gradle build` with Gradle compatible with Fabric Loom 1.19-SNAPSHOT.
 
-### Inventory slot locks
-Open a normal inventory or container and middle-click a slot in your own inventory to lock it. Middle-click again to unlock it. Locked player-inventory slots are protected from ordinary mouse clicks, shift-clicks, drag placement, drop-key actions and hotbar number-key swaps. Locks are saved in `config/techmines/locked-slots.json` and apply to the slot, not the item.
+## Missions
 
 The Missions tab also has separate HUD visibility toggles for Mining, Boss, Misc, Team and Global mission lines. These visibility toggles do not disable mission tracking.
+
+## Custom capsule detection
+
+Use `/tm capsule add <exact name>` to register a capsule (for example `/tm capsule add Gumdrop Capsule`). The rule is saved in `config/techmines/detection.json`, added to the HUD and statistics automatically, and matches the exact capsule name case-insensitively. Use `/tm capsule list` to see registered names or `/tm capsule remove <id>` to remove a custom entry.
+
+## Inventory slot locks
+
+Open a normal inventory or container and middle-click a slot in your own 36-slot inventory to toggle its lock. A cyan marker is drawn on locked slots. Locked slots block direct clicks, drag placement, shift-click transfers, drop-key actions, hotbar number-key swaps and offhand swaps. Q and F are also blocked in normal gameplay when the selected hotbar slot is locked. Lock data is saved in `config/techmines/locked-slots.json`; locks apply to the slot, not the item.
