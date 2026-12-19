@@ -48,6 +48,9 @@ final class InventoryLocks {
 
     private static void blockWorldHotbarActions(Minecraft mc) {
         if (data == null || data.slots.isEmpty() || mc.player == null || mc.options == null) return;
+        // Inventory screens have their own key-event handler. Never consume the global
+        // key queue while a screen is open, or Q/Ctrl+Q on unrelated slots can be lost.
+        if (mc.screen != null) return;
         Object inventory = Reflect.tryCall(mc.player, "getInventory");
         Object selected = inventory == null ? null : Reflect.field(inventory, "selected");
         if (!(selected instanceof Number n) || !data.slots.contains(n.intValue())) return;
@@ -102,7 +105,11 @@ final class InventoryLocks {
         }
         Object inventory = mc.player == null ? null : Reflect.tryCall(mc.player, "getInventory");
         Object selected = inventory == null ? null : Reflect.field(inventory, "selected");
-        if (dropKey && selected instanceof Number n && data.slots.contains(n.intValue())) return false;
+        // In an inventory screen, Q targets the hovered slot when one is under the
+        // cursor. Only fall back to the selected hotbar slot when no slot is hovered.
+        // Otherwise a locked selected hotbar slot incorrectly prevents dropping any
+        // unlocked item elsewhere in the inventory (including Ctrl+Q).
+        if (hovered == null && dropKey && selected instanceof Number n && data.slots.contains(n.intValue())) return false;
         // The offhand-swap key moves the selected hotbar stack without clicking its slot.
         if (selected instanceof Number n && data.slots.contains(n.intValue())
                 && matches(mc.options, "keySwapOffhand", event)) return false;
