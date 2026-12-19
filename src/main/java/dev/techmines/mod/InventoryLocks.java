@@ -50,12 +50,28 @@ final class InventoryLocks {
         if (data == null || data.slots.isEmpty() || mc.player == null || mc.options == null) return;
         // Inventory screens have their own key-event handler. Never consume the global
         // key queue while a screen is open, or Q/Ctrl+Q on unrelated slots can be lost.
-        if (mc.screen != null) return;
+        // Find the active Screen field by type so this remains compatible with mapping
+        // changes where Minecraft's screen field is not exposed under the same name.
+        if (hasOpenScreen(mc)) return;
         Object inventory = Reflect.tryCall(mc.player, "getInventory");
         Object selected = inventory == null ? null : Reflect.field(inventory, "selected");
         if (!(selected instanceof Number n) || !data.slots.contains(n.intValue())) return;
         drainClicks(Reflect.field(mc.options, "keyDrop"));
         drainClicks(Reflect.field(mc.options, "keySwapOffhand"));
+    }
+
+
+    private static boolean hasOpenScreen(Minecraft mc) {
+        for (Class<?> type = mc.getClass(); type != null; type = type.getSuperclass()) {
+            for (java.lang.reflect.Field field : type.getDeclaredFields()) {
+                if (!Screen.class.isAssignableFrom(field.getType())) continue;
+                try {
+                    field.setAccessible(true);
+                    if (field.get(mc) != null) return true;
+                } catch (Throwable ignored) { }
+            }
+        }
+        return false;
     }
 
     private static void drainClicks(Object keyMapping) {
