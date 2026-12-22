@@ -13,8 +13,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.Properties;
 import java.util.function.Consumer;
@@ -33,7 +35,8 @@ final class AreaMiningController {
     private int walker, ticksOnTarget, targetN, idleTicks;
     private Vec3 restPos, lastSpot;
     private BlockPos lastTarget;
-    private int stuckTicks, sweepTicks;
+    private int stuckTicks, sweepTicks, layer = -1, layerStart;
+    private final Map<Integer, Integer> finished = new HashMap<>();
     private float restYaw, restPitch;
     private boolean nDown, resting;
     private static final float TURN = 45f;
@@ -70,7 +73,7 @@ final class AreaMiningController {
         // Resting at the automine spot: check once a second for the mine refilling.
         if (resting) {
             if (++idleTicks % 20 != 0 || findTarget(mc) == null) { rest(mc); return; }
-            resting = false; walker = 0; target = null; skipped.clear();
+            resting = false; layer = -1; target = null; skipped.clear();
         }
 
         if (target == null || !needsMining(mc, target)) { target = findTarget(mc); ticksOnTarget = 0; }
@@ -93,11 +96,16 @@ final class AreaMiningController {
                 || target.getY() > goal.y+2 || target.getY() < goal.y;
         int step = Integer.signum(targetN - walker); // backwards too, after a refill
         if (pos.distanceTo(goal) < 0.05 && far && step != 0) {
-            BlockPos feet = BlockPos.containing(cell(walker+step));
+            int size = path.size();
+            int nextCell = walker + step;
+            // Changing layer: go straight up or down instead of walking every lane in between.
+            if (targetN/size != walker/size)
+                nextCell = (walker/size + Integer.signum(targetN/size - walker/size))*size + size-1 - walker%size;
+            BlockPos feet = BlockPos.containing(cell(nextCell));
             // Anything left in the way (even a block given up on earlier) becomes the target.
             skipped.remove(feet); skipped.remove(feet.above());
             BlockPos blocker = needsMining(mc, feet.above()) ? feet.above() : needsMining(mc, feet) ? feet : null;
-            if (blocker == null) { walker += step; goal = cell(walker); }
+            if (blocker == null) { walker = nextCell; goal = cell(walker); }
             else if (!blocker.equals(target)) { target = blocker; ticksOnTarget = 0; }
         }
         Vec3 delta = goal.subtract(pos);
@@ -170,19 +178,45 @@ final class AreaMiningController {
         return new Vec3(c.getX()+0.5, minY + 2*(n / path.size()), c.getZ()+0.5);
     }
 
-    // Nearest block left in the lowest unfinished layer (each layer is two blocks high).
+    // Stay on one layer until 90% of its blocks are gone, then take the closest layer with blocks.
     private BlockPos findTarget(Minecraft mc) {
-        for (int layer = 0; layer < layers(); layer++) {
-            int y = minY + 2*layer;
-            BlockPos best = null;
-            double bestDist = Double.MAX_VALUE;
-            for (BlockPos p : BlockPos.betweenClosed(minX, y, minZ, maxX, Math.min(y+1, maxY), maxZ)) {
-                double d = p.distSqr(mc.player.blockPosition().above());
-                if (d < bestDist && needsMining(mc, p)) { best = p.immutable(); bestDist = d; }
-            }
-            if (best != null) { targetN = layer*path.size() + nearestCell(layer, best); return best; }
+        if (layer >= 0) {
+            int left = count(mc, layer);
+            layerStart = Math.max(layerStart, left);
+            if (left > layerStart / 10) return pick(mc);
+            finished.put(layer, left);
         }
-        return null;
+        boolean fresh = layer < 0;
+        layer = -1;
+        double closest = Double.MAX_VALUE;
+        for (int l = 0; l < layers(); l++) {
+            int left = count(mc, l);
+            double d = Math.abs(minY + 2*l - mc.player.getY());
+            // A finished layer only counts again once it has more blocks than we left there.
+            if (left > finished.getOrDefault(l, 0) && d < closest) { layer = l; layerStart = left; closest = d; }
+        }
+        if (layer < 0) return null;
+        if (fresh) walker = layer*path.size() + nearestCell(layer, mc.player.blockPosition());
+        return pick(mc);
+    }
+
+    private int count(Minecraft mc, int l) {
+        int y = minY + 2*l, n = 0;
+        for (BlockPos p : BlockPos.betweenClosed(minX, y, minZ, maxX, Math.min(y+1, maxY), maxZ))
+            if (needsMining(mc, p)) n++;
+        return n;
+    }
+
+    private BlockPos pick(Minecraft mc) {
+        int y = minY + 2*layer;
+        BlockPos best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (BlockPos p : BlockPos.betweenClosed(minX, y, minZ, maxX, Math.min(y+1, maxY), maxZ)) {
+            double d = p.distSqr(mc.player.blockPosition().above());
+            if (d < bestDist && needsMining(mc, p)) { best = p.immutable(); bestDist = d; }
+        }
+        if (best != null) targetN = layer*path.size() + nearestCell(layer, best);
+        return best;
     }
 
     // Where along the route to stand to reach a block.
@@ -230,7 +264,7 @@ final class AreaMiningController {
         minZ=Math.min(first.getZ(),second.getZ()); maxZ=Math.max(first.getZ(),second.getZ());
         long volume=(long)(maxX-minX+1)*(maxY-minY+1)*(maxZ-minZ+1);
         if(volume>32768L){say.accept("§c[Flight Route] Area too large (maximum 32,768 blocks).§r");return;}
-        target=null; resting=false; lastSpot=null; sweepTicks=0; walker=0; skipped.clear(); buildPath();
+        target=null; resting=false; lastSpot=null; sweepTicks=0; walker=0; layer=-1; finished.clear(); skipped.clear(); buildPath();
         originalNoGravity=mc.player.isNoGravity(); enabled=true;
         say.accept("§a[Flight Route] Flight started. M to stop.§r");
     }
