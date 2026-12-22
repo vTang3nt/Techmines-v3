@@ -35,6 +35,7 @@ public final class TechMinesMod implements ClientModInitializer {
     private static TechMinesCore core;
     private static FishingController fishing;
     private static MiningTestController miningTest;
+    private static AreaMiningController areaMining;
     private static final ConcurrentLinkedQueue<String> READOUT = new ConcurrentLinkedQueue<>();
     private static int tickCounter;
     private static boolean warnedNoChat;
@@ -61,6 +62,7 @@ public final class TechMinesMod implements ClientModInitializer {
         core = new TechMinesCore(FabricLoader.getInstance().getConfigDir().resolve("techmines"), Clock.SYSTEM, LOGGER::info);
         fishing = new FishingController(READOUT::add);
         miningTest = new MiningTestController(READOUT::add);
+        areaMining = new AreaMiningController(READOUT::add, FabricLoader.getInstance().getConfigDir());
 
         // Count only blocks the local player successfully breaks, not extra blocks removed by server-side blast effects.
         ClientPlayerBlockBreakEvents.AFTER.register((level, player, pos, state) -> {
@@ -110,7 +112,7 @@ public final class TechMinesMod implements ClientModInitializer {
                 try { core.heartbeat(client.player != null); core.tick(); } catch (Throwable t) { LOGGER.error("tick failed", t); }
             }
             try { fishing.tick(client, core.settings); } catch (Throwable t) { LOGGER.error("auto fish tick failed", t); }
-            try { miningTest.tick(client); } catch (Throwable t) { LOGGER.error("mining test tick failed", t); }
+            try { areaMining.tick(client); } catch (Throwable t) { LOGGER.error("automated area mining tick failed", t); }
             try {
                 if (client.player != null && TechMinesKeyMappings.OPEN_GUI.consumeClick()) {
                     client.gui.setScreen(new TechMinesScreen());

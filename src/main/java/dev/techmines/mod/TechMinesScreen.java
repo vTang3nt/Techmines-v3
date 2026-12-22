@@ -128,7 +128,8 @@ final class TechMinesScreen extends Screen {
                 add(left,y,w,"Mining route: add waypoint at current position", TechMinesMod::addMiningWaypoint); y += 27;
                 add(left,y,w,"Waypoints saved: " + TechMinesMod.miningWaypointCount(), () -> {}); y += 27;
                 add(left,y,w,"Clear mining waypoints", TechMinesMod::clearMiningWaypoints); y += 27;
-                add(left,y,w,"Press M to start/stop ordered mining route", () -> {});
+                add(left,y,w,"Area mining test: B = first corner, V = second corner", () -> {}); y += 27;
+                add(left,y,w,"Press M to start/stop automated area mining", () -> {});
             }
         }
         contentRows = rows.size();
