@@ -72,7 +72,7 @@ final class AreaMiningController {
                 say.accept("§a[Flight Route] Automine spot saved.§r");
             }
             nDown=n;
-            boolean k = GLFW.glfwGetKey(h, GLFW.GLFW_KEY_K) == GLFW.GLFW_PRESS;
+            boolean k = GLFW.glfwGetKey(h, GLFW.GLFW_KEY_U) == GLFW.GLFW_PRESS;
             if (k && !kDown && mc.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
                 Block type = mc.level.getBlockState(hit.getBlockPos()).getBlock();
                 boolean added = wanted.add(type);
@@ -120,7 +120,7 @@ final class AreaMiningController {
             mc.options.keyAttack.setDown(false);
             return;
         }
-        pace = Math.min(1.0, pace + 0.0005);
+        pace = Math.min(1.0, pace + 0.002);
         double dx = target.getX()+0.5-pos.x, dz = target.getZ()+0.5-pos.z;
         double flat = Math.hypot(dx, dz);
         double move = Math.max(0, flat-2.0);
@@ -128,7 +128,7 @@ final class AreaMiningController {
         // Outside the area (or above it): come back over the top before descending.
         boolean outside = pos.x < minX || pos.x > maxX+1 || pos.z < minZ || pos.z > maxZ+1;
         if (outside) { move = flat; dy = Math.max(0, dy); }
-        Vec3 want = new Vec3(flat > 0 ? dx/flat*move : 0, dy, flat > 0 ? dz/flat*move : 0).scale(0.5);
+        Vec3 want = new Vec3(flat > 0 ? dx/flat*move : 0, dy, flat > 0 ? dz/flat*move : 0); // no early slowdown: sprint until in reach
         if (want.length() > SPEED*pace) want = want.normalize().scale(SPEED*pace);
         velocity = velocity.add(want.subtract(velocity).scale(0.4)); // ease in and out
         Vec3 next = pos.add(velocity);
@@ -196,7 +196,7 @@ final class AreaMiningController {
             insideArea = a.getX() >= minX && a.getX() <= maxX && a.getY() >= minY && a.getY() <= maxY
                     && a.getZ() >= minZ && a.getZ() <= maxZ;
         }
-        // With a K filter on, only swing at chosen types (or whatever is blocking the current target).
+        // With a U filter on, only swing at chosen types (or whatever is blocking the current target).
         return insideArea && (wanted.isEmpty() || ((BlockHitResult)mc.hitResult).getBlockPos().equals(target)
                 || selected(mc, ((BlockHitResult)mc.hitResult).getBlockPos()));
     }
@@ -231,7 +231,7 @@ final class AreaMiningController {
         return null;
     }
 
-    // A block the K filter allows.
+    // A block the U filter allows.
     private boolean selected(Minecraft mc, BlockPos p) {
         return needsMining(mc, p) && (wanted.isEmpty() || wanted.contains(mc.level.getBlockState(p).getBlock()));
     }
