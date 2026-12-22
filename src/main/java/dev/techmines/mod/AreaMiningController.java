@@ -1,8 +1,8 @@
 package dev.techmines.mod;
 
 import net.minecraft.client.Minecraft;
-import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
@@ -10,10 +10,14 @@ import org.lwjgl.glfw.GLFW;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.Properties;
 import java.util.function.Consumer;
 
-/** Bounded flight route. Mines the selected area from the top down. */
+/** Bounded flight route. Mines the selected area from the bottom up. */
 final class AreaMiningController {
     private final Consumer<String> say;
     private final Path file;
@@ -22,7 +26,11 @@ final class AreaMiningController {
     private long window;
     private int minX, maxX, minY, maxY, minZ, maxZ;
     private BlockPos target;
-    private static final double SPEED = 0.35;
+    private final List<BlockPos> path = new ArrayList<>();
+    private final Set<BlockPos> skipped = new HashSet<>();
+    private int walker, ticksOnTarget;
+    private static final float TURN = 20f;
+    private static final double SPEED = 0.2;
     private static final double REACH = 4.5;
 
     AreaMiningController(Consumer<String> say, Path configDir) {
@@ -46,46 +54,76 @@ final class AreaMiningController {
         if (!enabled) return;
         if (menuOpen(mc)) { mc.options.keyAttack.setDown(false); return; }
 
-        if (target == null || !needsMining(mc, target)) target = findTarget(mc);
+        if (target == null || !needsMining(mc, target)) { target = findTarget(mc); ticksOnTarget = 0; }
         if (target == null) { stop(mc, "Area cleared."); return; }
+        // Give up on a block that takes over 10 seconds.
+        if (++ticksOnTarget > 200) { skipped.add(target); target = null; mc.options.keyAttack.setDown(false); return; }
 
-        // Hover just above the target. Rise first, then cross, then descend.
+        // Walk the path one cell at a time, only into cleared space, and only when needed.
         Vec3 pos = mc.player.position();
-        Vec3 goal = new Vec3(target.getX()+0.5, target.getY()+1.05, target.getZ()+0.5);
-        double flat = Math.hypot(goal.x-pos.x, goal.z-pos.z);
-        Vec3 step = goal;
-        if (pos.y < goal.y-0.1 && flat > 0.3) step = new Vec3(pos.x, goal.y, pos.z);
-        else if (flat > 0.3) step = new Vec3(goal.x, pos.y, goal.z);
-        Vec3 delta = step.subtract(pos);
-        Vec3 next = delta.length() <= SPEED ? step : pos.add(delta.normalize().scale(SPEED));
+        Vec3 goal = cell(walker);
+        boolean far = Math.hypot(target.getX()+0.5-pos.x, target.getZ()+0.5-pos.z) > 2.5
+                || target.getY() > goal.y+2;
+        if (pos.distanceTo(goal) < 0.05 && far && walker+1 < path.size()*layers()) {
+            BlockPos feet = BlockPos.containing(cell(walker+1));
+            if (!needsMining(mc, feet) && !needsMining(mc, feet.above())) goal = cell(++walker);
+        }
+        Vec3 delta = goal.subtract(pos);
+        Vec3 next = delta.length() <= SPEED ? goal : pos.add(delta.normalize().scale(SPEED));
         mc.player.setNoGravity(true);
         mc.player.setDeltaMovement(Vec3.ZERO);
         mc.player.setPos(next.x, next.y, next.z);
 
-        Vec3 centre = Vec3.atCenterOf(target);
-        boolean inReach = mc.player.getEyePosition().distanceTo(centre) <= REACH;
-        if (inReach) mc.player.lookAt(EntityAnchorArgument.Anchor.EYES, centre);
-        mc.options.keyAttack.setDown(inReach);
+        // Turn gradually instead of snapping.
+        Vec3 to = Vec3.atCenterOf(target).subtract(mc.player.getEyePosition());
+        float yaw = (float)Math.toDegrees(Math.atan2(-to.x, to.z));
+        float pitch = (float)-Math.toDegrees(Math.atan2(to.y, Math.hypot(to.x, to.z)));
+        float dYaw = Mth.wrapDegrees(yaw - mc.player.getYRot());
+        float dPitch = pitch - mc.player.getXRot();
+        mc.player.setYRot(mc.player.getYRot() + Mth.clamp(dYaw, -TURN, TURN));
+        mc.player.setXRot(mc.player.getXRot() + Mth.clamp(dPitch, -TURN, TURN));
+        mc.options.keyAttack.setDown(to.length() <= REACH && Math.abs(dYaw) <= TURN && Math.abs(dPitch) <= TURN);
     }
 
     private boolean needsMining(Minecraft mc, BlockPos p) {
         var state = mc.level.getBlockState(p);
         return !state.isAir() && !(state.getBlock() instanceof LiquidBlock)
-                && state.getDestroySpeed(mc.level, p) >= 0;
+                && state.getDestroySpeed(mc.level, p) >= 0 && !skipped.contains(p);
     }
 
-    // Highest unfinished layer first, then the closest block in it.
+    private int layers() { return (maxY-minY)/2 + 1; }
+
+    // Odd layers run the spiral backwards, so each layer starts where the last ended.
+    private BlockPos column(int n) {
+        int i = n % path.size();
+        return path.get((n / path.size()) % 2 == 0 ? i : path.size()-1-i);
+    }
+
+    private Vec3 cell(int n) {
+        BlockPos c = column(n);
+        return new Vec3(c.getX()+0.5, minY + 2*(n / path.size()), c.getZ()+0.5);
+    }
+
     private BlockPos findTarget(Minecraft mc) {
-        for (int y = maxY; y >= minY; y--) {
-            BlockPos best = null;
-            double bestDist = Double.MAX_VALUE;
-            for (BlockPos p : BlockPos.betweenClosed(minX, y, minZ, maxX, y, maxZ)) {
-                double d = p.distSqr(mc.player.blockPosition());
-                if (d < bestDist && needsMining(mc, p)) { best = p.immutable(); bestDist = d; }
-            }
-            if (best != null) return best;
+        for (int n = 0; n < path.size()*layers(); n++) {
+            BlockPos low = BlockPos.containing(cell(n));
+            if (needsMining(mc, low.above()) && low.getY() < maxY) return low.above();
+            if (needsMining(mc, low)) return low;
         }
         return null;
+    }
+
+    // Outside ring first, spiralling in to the middle.
+    private void buildPath() {
+        path.clear();
+        int x0=minX, x1=maxX, z0=minZ, z1=maxZ;
+        while (x0<=x1 && z0<=z1) {
+            for (int x=x0; x<=x1; x++) path.add(new BlockPos(x,0,z0));
+            for (int z=z0+1; z<=z1; z++) path.add(new BlockPos(x1,0,z));
+            if (z1>z0) for (int x=x1-1; x>=x0; x--) path.add(new BlockPos(x,0,z1));
+            if (x1>x0) for (int z=z1-1; z>z0; z--) path.add(new BlockPos(x0,0,z));
+            x0++; x1--; z0++; z1--;
+        }
     }
 
     private void setCorner(boolean a, Minecraft mc) {
@@ -105,7 +143,7 @@ final class AreaMiningController {
         minZ=Math.min(first.getZ(),second.getZ()); maxZ=Math.max(first.getZ(),second.getZ());
         long volume=(long)(maxX-minX+1)*(maxY-minY+1)*(maxZ-minZ+1);
         if(volume>32768L){say.accept("§c[Flight Route] Area too large (maximum 32,768 blocks).§r");return;}
-        target=null;
+        target=null; walker=0; skipped.clear(); buildPath();
         originalNoGravity=mc.player.isNoGravity(); enabled=true;
         say.accept("§a[Flight Route] Flight started. M to stop.§r");
     }
