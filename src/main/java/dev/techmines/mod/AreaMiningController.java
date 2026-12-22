@@ -33,7 +33,7 @@ final class AreaMiningController {
     private double pace = 1.0;
     private int pause;
     private float facing; // the way we're working; view stays within ARC of this
-    private static final float ARC = 90f;
+    private static final float ARC = 70f, SWING = 70f, DRIFT = 1.5f;
     private final Set<BlockPos> dead = new HashSet<>();          // would not break
     private final Map<BlockPos, Integer> broken = new HashMap<>(); // catches blocks that reappear
     private final Set<Block> wanted = new HashSet<>();           // empty means mine everything
@@ -44,7 +44,7 @@ final class AreaMiningController {
     private int stuckTicks, lastCount, missTicks;
     private float restYaw, restPitch;
     private boolean nDown, resting;
-    private static final float TURN = 18f;
+    private static final float TURN = 10f;
     private static final double SPEED = 0.28;
     private static final double REACH = 4.5;
 
@@ -187,7 +187,14 @@ final class AreaMiningController {
 
         Vec3 to = Vec3.atCenterOf(target).subtract(mc.player.getEyePosition());
         float pitch = (float)-Math.toDegrees(Math.atan2(to.y, Math.hypot(to.x, to.z)));
-        turnTowards(mc, yawTo(to), Mth.clamp(pitch, -60f, 65f));
+        // Hard limit: the camera stays within SWING of "facing", which creeps towards targets outside it.
+        float rel = Math.hypot(to.x, to.z) < 0.8 ? Mth.wrapDegrees(mc.player.getYRot() - facing)
+                : Mth.wrapDegrees(yawTo(to) - facing);
+        if (Math.abs(rel) > SWING) {
+            facing += Math.signum(rel) * DRIFT;
+            missTicks = 0; // don't give up on it while still swinging round
+        }
+        turnTowards(mc, facing + Mth.clamp(rel, -SWING, SWING), Mth.clamp(pitch, -50f, 60f));
         mc.options.keyAttack.setDown(lookingInside(mc));
     }
 
@@ -285,7 +292,6 @@ final class AreaMiningController {
         }
         // Only turn around once there's nothing left in front.
         if (best == null && behind != null) {
-            facing = yawTo(Vec3.atCenterOf(behind).subtract(eye));
             return behind;
         }
         return best;
