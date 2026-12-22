@@ -37,7 +37,8 @@ final class AreaMiningController {
     private final Map<Integer, Integer> finished = new HashMap<>();
     private float restYaw, restPitch;
     private boolean nDown, resting;
-    private static final float TURN = 12f;
+    private static final float TURN = 18f;
+    private static final int BAND = 4; // blocks cleared from each standing level
     private static final double SPEED = 0.28;
     private static final double REACH = 4.5;
 
@@ -92,14 +93,19 @@ final class AreaMiningController {
         double dx = target.getX()+0.5-pos.x, dz = target.getZ()+0.5-pos.z;
         double flat = Math.hypot(dx, dz);
         double move = Math.max(0, flat-2.0);
-        double dy = minY + 2*layer - pos.y;
+        double dy = minY + BAND*layer - pos.y;
         Vec3 want = new Vec3(flat > 0 ? dx/flat*move : 0, dy, flat > 0 ? dz/flat*move : 0).scale(0.5);
         if (want.length() > SPEED) want = want.normalize().scale(SPEED);
         velocity = velocity.add(want.subtract(velocity).scale(0.4)); // ease in and out
         Vec3 next = pos.add(velocity);
         // Never fly into a block: mine it first.
-        BlockPos feet = BlockPos.containing(next);
-        BlockPos blocker = needsMining(mc, feet.above()) ? feet.above() : needsMining(mc, feet) ? feet : null;
+        // Check the whole body, not just the middle, so a clipped block can't force a crawl.
+        BlockPos blocker = null;
+        for (BlockPos q : BlockPos.betweenClosed(BlockPos.containing(next.x-0.3, next.y+0.01, next.z-0.3),
+                BlockPos.containing(next.x+0.3, next.y+1.79, next.z+0.3))) {
+            skipped.remove(q);
+            if (needsMining(mc, q)) { blocker = q.immutable(); break; }
+        }
         if (blocker != null) {
             velocity = Vec3.ZERO; next = pos;
             if (!blocker.equals(target)) { target = blocker; ticksOnTarget = 0; }
@@ -138,8 +144,8 @@ final class AreaMiningController {
     private void turnTowards(Minecraft mc, float yaw, float pitch) {
         float dYaw = Mth.wrapDegrees(yaw - mc.player.getYRot());
         float dPitch = pitch - mc.player.getXRot();
-        mc.player.setYRot(mc.player.getYRot() + Mth.clamp(dYaw*0.25f, -TURN, TURN));
-        mc.player.setXRot(mc.player.getXRot() + Mth.clamp(dPitch*0.25f, -TURN, TURN));
+        mc.player.setYRot(mc.player.getYRot() + Mth.clamp(dYaw*0.4f, -TURN, TURN));
+        mc.player.setXRot(mc.player.getXRot() + Mth.clamp(dPitch*0.4f, -TURN, TURN));
     }
 
     private boolean lookingInside(Minecraft mc) {
@@ -170,7 +176,7 @@ final class AreaMiningController {
                 && state.getDestroySpeed(mc.level, p) >= 0 && !skipped.contains(p);
     }
 
-    private int layers() { return (maxY-minY)/2 + 1; }
+    private int layers() { return (maxY-minY)/BAND + 1; }
 
     // Stay on one layer until 90% of its blocks are gone, then take the closest layer with blocks.
     private BlockPos findTarget(Minecraft mc) {
@@ -184,7 +190,7 @@ final class AreaMiningController {
         double closest = Double.MAX_VALUE;
         for (int l = 0; l < layers(); l++) {
             int left = count(mc, l);
-            double d = Math.abs(minY + 2*l - mc.player.getY());
+            double d = Math.abs(minY + BAND*l - mc.player.getY());
             // A finished layer only counts again once it has more blocks than we left there.
             if (left > finished.getOrDefault(l, 0) && d < closest) { layer = l; layerStart = left; closest = d; }
         }
@@ -192,17 +198,17 @@ final class AreaMiningController {
     }
 
     private int count(Minecraft mc, int l) {
-        int y = minY + 2*l, n = 0;
-        for (BlockPos p : BlockPos.betweenClosed(minX, y, minZ, maxX, Math.min(y+1, maxY), maxZ))
+        int y = minY + BAND*l, n = 0;
+        for (BlockPos p : BlockPos.betweenClosed(minX, y, minZ, maxX, Math.min(y+BAND-1, maxY), maxZ))
             if (needsMining(mc, p)) n++;
         return n;
     }
 
     private BlockPos pick(Minecraft mc) {
-        int y = minY + 2*layer;
+        int y = minY + BAND*layer;
         BlockPos best = null;
         double bestDist = Double.MAX_VALUE;
-        for (BlockPos p : BlockPos.betweenClosed(minX, y, minZ, maxX, Math.min(y+1, maxY), maxZ)) {
+        for (BlockPos p : BlockPos.betweenClosed(minX, y, minZ, maxX, Math.min(y+BAND-1, maxY), maxZ)) {
             Vec3 to = Vec3.atCenterOf(p).subtract(mc.player.getEyePosition());
             double turn = Math.abs(Mth.wrapDegrees(yawTo(to) - mc.player.getYRot()));
             double d = to.length() + turn / 45.0;
