@@ -11,7 +11,7 @@ import java.nio.file.Path;
 import java.util.Properties;
 import java.util.function.Consumer;
 
-/** Singleplayer-only bounded flight route. It never interacts with or breaks blocks. */
+/** Bounded flight route for singleplayer and one approved server. It never interacts with or breaks blocks. */
 final class AreaMiningController {
     private final Consumer<String> say;
     private final Path file;
@@ -24,11 +24,20 @@ final class AreaMiningController {
     private Vec3 waypoint;
     private static final double SPEED = 0.16;
     private static final double ARRIVE_DISTANCE = 0.22;
+    // Change this to the server's address, exactly as it appears in your server list.
+    private static final String ALLOWED_SERVER = "play.example.net";
 
     AreaMiningController(Consumer<String> say, Path configDir) {
         this.say = say;
         file = configDir.resolve("techmines").resolve("mining-area.properties");
         load();
+    }
+
+    private boolean allowedHere(Minecraft mc) {
+        Object local = Reflect.tryCall(mc, "hasSingleplayerServer");
+        if (local instanceof Boolean sp && sp) return true;
+        var server = mc.getCurrentServer();
+        return server != null && server.ip.equalsIgnoreCase(ALLOWED_SERVER);
     }
 
     void tick(Minecraft mc) {
@@ -45,9 +54,8 @@ final class AreaMiningController {
         } else { bDown=vDown=mDown=false; }
         if (!enabled || menuOpen(mc)) return;
 
-        // Hard gate: this movement controller is only active in an integrated singleplayer world.
-        Object local = Reflect.tryCall(mc, "hasSingleplayerServer");
-        if (!(local instanceof Boolean b) || !b) { stop(mc, "Flight route is singleplayer-only."); return; }
+        // Gate: only runs in singleplayer or on the approved server.
+        if (!allowedHere(mc)) { stop(mc, "Flight route isn't enabled for this server."); return; }
 
         Vec3 target = waypoint;
         if (target == null) { waypoint = target = pointFor(x, y, z); }
@@ -73,13 +81,12 @@ final class AreaMiningController {
         if (enabled) stop(mc, "Area changed.");
         save();
         say.accept("§a[Flight Route] "+(a?"First":"Second")+" corner: "+p.toShortString()+"§r");
-        if(first!=null && second!=null) say.accept("§7[Flight Route] Bounds saved. Press M to start singleplayer flight.§r");
+        if(first!=null && second!=null) say.accept("§7[Flight Route] Bounds saved. Press M to start flight.§r");
     }
 
     private void toggle(Minecraft mc) {
         if(enabled){stop(mc,"Flight route stopped.");return;}
-        Object local = Reflect.tryCall(mc, "hasSingleplayerServer");
-        if (!(local instanceof Boolean b) || !b) { say.accept("§c[Flight Route] Singleplayer worlds only.§r"); return; }
+        if (!allowedHere(mc)) { say.accept("§c[Flight Route] Not enabled for this server.§r"); return; }
         if(first==null || second==null){say.accept("§c[Flight Route] Set corners first: B then V.§r");return;}
         minX=Math.min(first.getX(),second.getX()); maxX=Math.max(first.getX(),second.getX());
         minY=Math.min(first.getY(),second.getY()); maxY=Math.max(first.getY(),second.getY());
@@ -88,7 +95,7 @@ final class AreaMiningController {
         if(volume>32768L){say.accept("§c[Flight Route] Area too large (maximum 32,768 blocks).§r");return;}
         layerStep=3; x=minX; y=minY; z=minZ; forward=true; waypoint=pointFor(x,y,z);
         originalNoGravity=mc.player.isNoGravity(); enabled=true;
-        say.accept("§a[Flight Route] Singleplayer flight started. M to stop.§r");
+        say.accept("§a[Flight Route] Flight started. M to stop.§r");
     }
 
     private void stop(Minecraft mc, String message) {
@@ -137,7 +144,7 @@ final class AreaMiningController {
         try{Files.createDirectories(file.getParent());Properties p=new Properties();
             if(first!=null)p.setProperty("first",first.getX()+","+first.getY()+","+first.getZ());
             if(second!=null)p.setProperty("second",second.getX()+","+second.getY()+","+second.getZ());
-            try(var out=Files.newOutputStream(file)){p.store(out,"TechMines singleplayer flight route bounds");}
+            try(var out=Files.newOutputStream(file)){p.store(out,"TechMines flight route bounds");}
         }catch(IOException e){say.accept("§c[Flight Route] Could not save area.§r");}
     }
     private void load(){if(!Files.isRegularFile(file))return;try(var in=Files.newInputStream(file)){Properties p=new Properties();p.load(in);first=parse(p.getProperty("first"));second=parse(p.getProperty("second"));}catch(Exception e){say.accept("§c[Flight Route] Saved area could not be loaded.§r");}}
