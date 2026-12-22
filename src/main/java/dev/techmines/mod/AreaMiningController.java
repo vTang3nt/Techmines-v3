@@ -170,21 +170,46 @@ final class AreaMiningController {
         return new Vec3(c.getX()+0.5, minY + 2*(n / path.size()), c.getZ()+0.5);
     }
 
+    // Nearest block left in the lowest unfinished layer (each layer is two blocks high).
     private BlockPos findTarget(Minecraft mc) {
-        for (int n = 0; n < path.size()*layers(); n++) {
-            BlockPos low = BlockPos.containing(cell(n));
-            if (needsMining(mc, low.above()) && low.getY() < maxY) { targetN = n; return low.above(); }
-            if (needsMining(mc, low)) { targetN = n; return low; }
+        for (int layer = 0; layer < layers(); layer++) {
+            int y = minY + 2*layer;
+            BlockPos best = null;
+            double bestDist = Double.MAX_VALUE;
+            for (BlockPos p : BlockPos.betweenClosed(minX, y, minZ, maxX, Math.min(y+1, maxY), maxZ)) {
+                double d = p.distSqr(mc.player.blockPosition().above());
+                if (d < bestDist && needsMining(mc, p)) { best = p.immutable(); bestDist = d; }
+            }
+            if (best != null) { targetN = layer*path.size() + nearestCell(layer, best); return best; }
         }
         return null;
     }
 
-    // Snake: along one row, step over, back along the next.
+    // Where along the route to stand to reach a block.
+    private int nearestCell(int layer, BlockPos block) {
+        int best = 0;
+        double bestDist = Double.MAX_VALUE;
+        for (int i = 0; i < path.size(); i++) {
+            BlockPos c = column(layer*path.size() + i);
+            double d = Math.hypot(c.getX()-block.getX(), c.getZ()-block.getZ());
+            if (d < bestDist) { best = i; bestDist = d; }
+        }
+        return best;
+    }
+
+    // Snake in lanes three blocks apart, joined at the ends.
     private void buildPath() {
         path.clear();
-        for (int z=minZ; z<=maxZ; z++) {
-            boolean ahead = (z-minZ) % 2 == 0;
+        int z = Math.min(minZ+1, maxZ);
+        boolean ahead = true;
+        while (true) {
             for (int i=0; i<=maxX-minX; i++) path.add(new BlockPos(ahead ? minX+i : maxX-i, 0, z));
+            if (z+1 >= maxZ) break;
+            int next = Math.min(z+3, maxZ);
+            int endX = ahead ? maxX : minX;
+            for (int k=z+1; k<next; k++) path.add(new BlockPos(endX, 0, k));
+            z = next;
+            ahead = !ahead;
         }
     }
 
