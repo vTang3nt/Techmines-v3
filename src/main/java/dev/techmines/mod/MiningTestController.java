@@ -65,7 +65,9 @@ final class MiningTestController {
         if (offset.lengthSqr() > 1.0e-6) {
             Vec3 velocity = offset.normalize().scale(speed);
             mc.player.setDeltaMovement(velocity);
-            mc.player.hasImpulse = true;
+            // 26.2 mappings no longer expose hasImpulse as a source field; set it reflectively when present.
+            Reflect.setField(mc.player, "hasImpulse", true);
+            Reflect.setField(mc.player, "impulse", true);
         }
         setAttack(mc, true);
     }

@@ -24,6 +24,20 @@ final class Reflect {
         return null;
     }
 
+    static boolean setField(Object target, String name, Object value) {
+        if (target == null) return false;
+        for (Class<?> c = target.getClass(); c != null; c = c.getSuperclass()) {
+            try {
+                Field f = c.getDeclaredField(name);
+                f.setAccessible(true);
+                f.set(target, value);
+                return true;
+            } catch (NoSuchFieldException e) { /* keep looking */ }
+            catch (Throwable ignored) { return false; }
+        }
+        return false;
+    }
+
     static boolean hasField(Object target, String name) {
         for (Class<?> c = target.getClass(); c != null; c = c.getSuperclass()) {
             try { c.getDeclaredField(name); return true; } catch (NoSuchFieldException e) { /* keep looking */ }
