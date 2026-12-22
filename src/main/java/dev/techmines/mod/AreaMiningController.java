@@ -28,7 +28,9 @@ final class AreaMiningController {
     private long window;
     private int minX, maxX, minY, maxY, minZ, maxZ;
     private BlockPos target;
-    private Vec3 velocity = Vec3.ZERO;
+    private Vec3 velocity = Vec3.ZERO, expected;
+    private double pace = 1.0;
+    private int pause;
     private final Set<BlockPos> skipped = new HashSet<>();
     private int ticksOnTarget, idleTicks;
     private Vec3 restPos, lastSpot;
@@ -67,7 +69,7 @@ final class AreaMiningController {
             nDown=n;
         } else { bDown=vDown=mDown=false; }
         if (!enabled) return;
-        if (menuOpen(mc)) { mc.options.keyAttack.setDown(false); return; }
+        if (menuOpen(mc)) { mc.options.keyAttack.setDown(false); expected = null; return; }
 
         // Resting at the automine spot: check once a second for the mine refilling.
         if (resting) {
@@ -90,12 +92,23 @@ final class AreaMiningController {
 
         // Glide toward the target and hold position once it is comfortably in reach.
         Vec3 pos = mc.player.position();
+        // Lag back: we ended up well away from where we aimed. Wait a second, then go slower.
+        if (expected != null && Math.hypot(pos.x-expected.x, pos.z-expected.z) > 0.6) {
+            pause = 20; pace = Math.max(0.5, pace*0.8);
+        }
+        if (pause > 0) {
+            pause--; velocity = Vec3.ZERO; expected = null;
+            mc.player.setDeltaMovement(Vec3.ZERO);
+            mc.options.keyAttack.setDown(false);
+            return;
+        }
+        pace = Math.min(1.0, pace + 0.0005);
         double dx = target.getX()+0.5-pos.x, dz = target.getZ()+0.5-pos.z;
         double flat = Math.hypot(dx, dz);
         double move = Math.max(0, flat-2.0);
         double dy = minY + BAND*layer - pos.y;
         Vec3 want = new Vec3(flat > 0 ? dx/flat*move : 0, dy, flat > 0 ? dz/flat*move : 0).scale(0.5);
-        if (want.length() > SPEED) want = want.normalize().scale(SPEED);
+        if (want.length() > SPEED*pace) want = want.normalize().scale(SPEED*pace);
         velocity = velocity.add(want.subtract(velocity).scale(0.4)); // ease in and out
         Vec3 next = pos.add(velocity);
         // Never fly into a block: mine it first.
@@ -110,15 +123,16 @@ final class AreaMiningController {
             velocity = Vec3.ZERO; next = pos;
             if (!blocker.equals(target)) { target = blocker; ticksOnTarget = 0; }
         }
+        // Move by velocity so the game interpolates between ticks (setPos looked like micro steps).
         if (layer == 0 && pos.y - minY < 0.6) {
-            // Bottom layer: walk with normal gravity and collisions.
             mc.player.getAbilities().flying = false;
             mc.player.setNoGravity(originalNoGravity);
             mc.player.setDeltaMovement(velocity.x, mc.player.getDeltaMovement().y, velocity.z);
+            expected = new Vec3(next.x, pos.y, next.z);
         } else {
             mc.player.setNoGravity(true);
-            mc.player.setDeltaMovement(Vec3.ZERO);
-            mc.player.setPos(next.x, next.y, next.z);
+            mc.player.setDeltaMovement(velocity);
+            expected = next;
         }
 
         // Same place and same target for 3 seconds: sweep the view around to break free.
@@ -144,6 +158,9 @@ final class AreaMiningController {
     private void turnTowards(Minecraft mc, float yaw, float pitch) {
         float dYaw = Mth.wrapDegrees(yaw - mc.player.getYRot());
         float dPitch = pitch - mc.player.getXRot();
+        // Remember the old angle so the camera blends between ticks instead of jumping.
+        mc.player.yRotO = mc.player.getYRot();
+        mc.player.xRotO = mc.player.getXRot();
         mc.player.setYRot(mc.player.getYRot() + Mth.clamp(dYaw*0.4f, -TURN, TURN));
         mc.player.setXRot(mc.player.getXRot() + Mth.clamp(dPitch*0.4f, -TURN, TURN));
     }
@@ -160,11 +177,11 @@ final class AreaMiningController {
 
     private void rest(Minecraft mc) {
         Vec3 delta = restPos.subtract(mc.player.position());
-        boolean there = delta.length() <= SPEED;
-        Vec3 next = there ? restPos : mc.player.position().add(delta.normalize().scale(SPEED));
+        boolean there = delta.length() <= 0.15;
         mc.player.setNoGravity(there ? originalNoGravity : true);
-        mc.player.setDeltaMovement(Vec3.ZERO);
-        mc.player.setPos(next.x, next.y, next.z);
+        mc.player.setDeltaMovement(there ? Vec3.ZERO
+                : delta.normalize().scale(Math.min(SPEED*pace, delta.length())));
+        expected = null;
         velocity = Vec3.ZERO;
         if (there) turnTowards(mc, restYaw, restPitch);
         mc.options.keyAttack.setDown(there);
@@ -234,7 +251,7 @@ final class AreaMiningController {
         minZ=Math.min(first.getZ(),second.getZ()); maxZ=Math.max(first.getZ(),second.getZ());
         long volume=(long)(maxX-minX+1)*(maxY-minY+1)*(maxZ-minZ+1);
         if(volume>32768L){say.accept("§c[Flight Route] Area too large (maximum 32,768 blocks).§r");return;}
-        target=null; resting=false; lastSpot=null; sweepTicks=0; layer=-1; finished.clear(); skipped.clear(); velocity=Vec3.ZERO;
+        target=null; resting=false; lastSpot=null; sweepTicks=0; layer=-1; finished.clear(); skipped.clear(); velocity=Vec3.ZERO; expected=null; pace=1.0; pause=0;
         originalNoGravity=mc.player.isNoGravity(); enabled=true;
         say.accept("§a[Flight Route] Flight started. M to stop.§r");
     }
