@@ -32,6 +32,8 @@ final class AreaMiningController {
     private Vec3 velocity = Vec3.ZERO, expected;
     private double pace = 1.0;
     private int pause;
+    private float facing; // the way we're working; view stays within ARC of this
+    private static final float ARC = 90f;
     private final Set<BlockPos> dead = new HashSet<>();          // would not break
     private final Map<BlockPos, Integer> broken = new HashMap<>(); // catches blocks that reappear
     private final Set<Block> wanted = new HashSet<>();           // empty means mine everything
@@ -184,7 +186,8 @@ final class AreaMiningController {
         }
 
         Vec3 to = Vec3.atCenterOf(target).subtract(mc.player.getEyePosition());
-        turnTowards(mc, yawTo(to), (float)-Math.toDegrees(Math.atan2(to.y, Math.hypot(to.x, to.z))));
+        float pitch = (float)-Math.toDegrees(Math.atan2(to.y, Math.hypot(to.x, to.z)));
+        turnTowards(mc, yawTo(to), Mth.clamp(pitch, -60f, 65f));
         mc.options.keyAttack.setDown(lookingInside(mc));
     }
 
@@ -265,17 +268,25 @@ final class AreaMiningController {
     // Whole area, any height: favour blocks with many others around them that are also close.
     private BlockPos findTarget(Minecraft mc) {
         Vec3 eye = mc.player.getEyePosition();
-        BlockPos best = null;
-        double bestScore = 0;
+        BlockPos best = null, behind = null;
+        double bestScore = 0, behindScore = 0;
         for (BlockPos p : BlockPos.betweenClosed(minX, minY, minZ, maxX, maxY, maxZ)) {
             if (!selected(mc, p)) continue;
             double dist = Vec3.atCenterOf(p).distanceTo(eye);
-            if (27.0 / ((dist+2)*(dist+2)) <= bestScore) continue; // too far to win
+            Vec3 to = Vec3.atCenterOf(p).subtract(eye);
+            boolean ahead = Math.hypot(to.x, to.z) < 0.8 || Math.abs(Mth.wrapDegrees(yawTo(to) - facing)) <= ARC;
+            if (27.0 / ((dist+2)*(dist+2)) <= (ahead ? bestScore : behindScore)) continue; // too far to win
             int near = 0;
             for (BlockPos q : BlockPos.betweenClosed(p.getX()-1, p.getY()-1, p.getZ()-1, p.getX()+1, p.getY()+1, p.getZ()+1))
                 if (inArea(q) && selected(mc, q)) near++;
             double score = near / ((dist+2)*(dist+2));
-            if (score > bestScore) { bestScore = score; best = p.immutable(); }
+            if (ahead && score > bestScore) { bestScore = score; best = p.immutable(); }
+            if (!ahead && score > behindScore) { behindScore = score; behind = p.immutable(); }
+        }
+        // Only turn around once there's nothing left in front.
+        if (best == null && behind != null) {
+            facing = yawTo(Vec3.atCenterOf(behind).subtract(eye));
+            return behind;
         }
         return best;
     }
@@ -298,7 +309,7 @@ final class AreaMiningController {
         long volume=(long)(maxX-minX+1)*(maxY-minY+1)*(maxZ-minZ+1);
         if(volume>32768L){say.accept("§c[Flight Route] Area too large (maximum 32,768 blocks).§r");return;}
         target=null; resting=false; lastSpot=null; stuckTicks=0; lastCount=0; missTicks=0; skipped.clear(); velocity=Vec3.ZERO; dead.clear(); broken.clear(); expected=null; pace=1.0; pause=0;
-        originalFlying=mc.player.getAbilities().flying; enabled=true;
+        originalFlying=mc.player.getAbilities().flying; facing=mc.player.getYRot(); enabled=true;
         say.accept("§a[Flight Route] Flight started. M to stop.§r");
     }
 
