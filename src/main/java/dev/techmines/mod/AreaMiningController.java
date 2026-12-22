@@ -32,6 +32,7 @@ final class AreaMiningController {
     private Vec3 velocity = Vec3.ZERO, expected;
     private double pace = 1.0;
     private int pause;
+    private int skipsInRow, recentre;
     private final Set<BlockPos> dead = new HashSet<>();          // would not break
     private final Map<BlockPos, Integer> broken = new HashMap<>(); // catches blocks that reappear
     private final Set<Block> wanted = new HashSet<>();           // empty means mine everything
@@ -90,6 +91,7 @@ final class AreaMiningController {
 
         if (target == null || !needsMining(mc, target)) {
             // A block that keeps coming back is protected: leave it alone.
+            if (target != null) skipsInRow = 0;
             if (target != null && broken.merge(target, 1, Integer::sum) >= 3) dead.add(target);
             target = findTarget(mc); ticksOnTarget = 0;
             // Everything left was skipped: go round and try them again.
@@ -132,7 +134,7 @@ final class AreaMiningController {
                         ? mc.level.getBlockState(seen.getBlockPos()).getBlock().getName().getString()
                             + " " + seen.getBlockPos().toShortString()
                         : "no block") + "§r");
-            skipped.add(target); target = null; missTicks = 0; velocity = Vec3.ZERO;
+            skipsInRow++; skipped.add(target); target = null; missTicks = 0; velocity = Vec3.ZERO;
             mc.player.setDeltaMovement(Vec3.ZERO);
             return;
         }
@@ -143,6 +145,17 @@ final class AreaMiningController {
         // Outside the area (or above it): come back over the top before descending.
         boolean outside = pos.x < minX || pos.x > maxX+1 || pos.z < minZ || pos.z > maxZ+1;
         if (outside) { move = flat; dy = Math.max(0, dy); }
+        // Three skips in a row without mining anything: head for the middle, then search afresh.
+        if (skipsInRow >= 3) {
+            skipsInRow = 0; recentre = 60;
+            say.accept("§7[Debug] stalled, moving to the centre§r");
+        }
+        if (recentre > 0) {
+            dx = (minX+maxX+1)/2.0 - pos.x; dz = (minZ+maxZ+1)/2.0 - pos.z;
+            flat = Math.hypot(dx, dz);
+            move = flat; dy = 0; missTicks = 0;
+            if (--recentre == 0 || flat < 1.0) { recentre = 0; target = null; skipped.clear(); return; }
+        }
         Vec3 want = new Vec3(flat > 0 ? dx/flat*move : 0, dy, flat > 0 ? dz/flat*move : 0); // no early slowdown: sprint until in reach
         if (want.length() > SPEED*pace) want = want.normalize().scale(SPEED*pace);
         velocity = velocity.add(want.subtract(velocity).scale(0.4)); // ease in and out
@@ -297,7 +310,7 @@ final class AreaMiningController {
         minZ=Math.min(first.getZ(),second.getZ()); maxZ=Math.max(first.getZ(),second.getZ());
         long volume=(long)(maxX-minX+1)*(maxY-minY+1)*(maxZ-minZ+1);
         if(volume>32768L){say.accept("§c[Flight Route] Area too large (maximum 32,768 blocks).§r");return;}
-        target=null; resting=false; lastSpot=null; stuckTicks=0; lastCount=0; missTicks=0; skipped.clear(); velocity=Vec3.ZERO; dead.clear(); broken.clear(); expected=null; pace=1.0; pause=0;
+        target=null; resting=false; lastSpot=null; stuckTicks=0; lastCount=0; missTicks=0; skipped.clear(); velocity=Vec3.ZERO; skipsInRow=0; recentre=0; dead.clear(); broken.clear(); expected=null; pace=1.0; pause=0;
         originalFlying=mc.player.getAbilities().flying; enabled=true;
         say.accept("§a[Flight Route] Flight started. M to stop.§r");
     }
