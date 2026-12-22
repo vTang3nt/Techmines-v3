@@ -12,10 +12,8 @@ import org.lwjgl.glfw.GLFW;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.Properties;
@@ -30,16 +28,16 @@ final class AreaMiningController {
     private long window;
     private int minX, maxX, minY, maxY, minZ, maxZ;
     private BlockPos target;
-    private final List<BlockPos> path = new ArrayList<>();
+    private Vec3 velocity = Vec3.ZERO;
     private final Set<BlockPos> skipped = new HashSet<>();
-    private int walker, ticksOnTarget, targetN, idleTicks;
+    private int ticksOnTarget, idleTicks;
     private Vec3 restPos, lastSpot;
     private BlockPos lastTarget;
     private int stuckTicks, sweepTicks, layer = -1, layerStart;
     private final Map<Integer, Integer> finished = new HashMap<>();
     private float restYaw, restPitch;
     private boolean nDown, resting;
-    private static final float TURN = 45f;
+    private static final float TURN = 12f;
     private static final double SPEED = 0.28;
     private static final double REACH = 4.5;
 
@@ -89,30 +87,33 @@ final class AreaMiningController {
         // Give up on a block that takes over 10 seconds.
         if (++ticksOnTarget > 200) { skipped.add(target); target = null; mc.options.keyAttack.setDown(false); return; }
 
-        // Walk the path one cell at a time, only into cleared space, and only when needed.
+        // Glide toward the target and hold position once it is comfortably in reach.
         Vec3 pos = mc.player.position();
-        Vec3 goal = cell(walker);
-        boolean far = Math.hypot(target.getX()+0.5-pos.x, target.getZ()+0.5-pos.z) > 2.5
-                || target.getY() > goal.y+2 || target.getY() < goal.y;
-        int step = Integer.signum(targetN - walker); // backwards too, after a refill
-        if (pos.distanceTo(goal) < 0.05 && far && step != 0) {
-            int size = path.size();
-            int nextCell = walker + step;
-            // Changing layer: go straight up or down instead of walking every lane in between.
-            if (targetN/size != walker/size)
-                nextCell = (walker/size + Integer.signum(targetN/size - walker/size))*size + size-1 - walker%size;
-            BlockPos feet = BlockPos.containing(cell(nextCell));
-            // Anything left in the way (even a block given up on earlier) becomes the target.
-            skipped.remove(feet); skipped.remove(feet.above());
-            BlockPos blocker = needsMining(mc, feet.above()) ? feet.above() : needsMining(mc, feet) ? feet : null;
-            if (blocker == null) { walker = nextCell; goal = cell(walker); }
-            else if (!blocker.equals(target)) { target = blocker; ticksOnTarget = 0; }
+        double dx = target.getX()+0.5-pos.x, dz = target.getZ()+0.5-pos.z;
+        double flat = Math.hypot(dx, dz);
+        double move = Math.max(0, flat-2.0);
+        double dy = minY + 2*layer - pos.y;
+        Vec3 want = new Vec3(flat > 0 ? dx/flat*move : 0, dy, flat > 0 ? dz/flat*move : 0).scale(0.5);
+        if (want.length() > SPEED) want = want.normalize().scale(SPEED);
+        velocity = velocity.add(want.subtract(velocity).scale(0.4)); // ease in and out
+        Vec3 next = pos.add(velocity);
+        // Never fly into a block: mine it first.
+        BlockPos feet = BlockPos.containing(next);
+        BlockPos blocker = needsMining(mc, feet.above()) ? feet.above() : needsMining(mc, feet) ? feet : null;
+        if (blocker != null) {
+            velocity = Vec3.ZERO; next = pos;
+            if (!blocker.equals(target)) { target = blocker; ticksOnTarget = 0; }
         }
-        Vec3 delta = goal.subtract(pos);
-        Vec3 next = delta.length() <= SPEED ? goal : pos.add(delta.normalize().scale(SPEED));
-        mc.player.setNoGravity(true);
-        mc.player.setDeltaMovement(Vec3.ZERO);
-        mc.player.setPos(next.x, next.y, next.z);
+        if (layer == 0 && pos.y - minY < 0.6) {
+            // Bottom layer: walk with normal gravity and collisions.
+            mc.player.getAbilities().flying = false;
+            mc.player.setNoGravity(originalNoGravity);
+            mc.player.setDeltaMovement(velocity.x, mc.player.getDeltaMovement().y, velocity.z);
+        } else {
+            mc.player.setNoGravity(true);
+            mc.player.setDeltaMovement(Vec3.ZERO);
+            mc.player.setPos(next.x, next.y, next.z);
+        }
 
         // Same place and same target for 3 seconds: sweep the view around to break free.
         if (lastSpot == null || mc.player.position().distanceTo(lastSpot) > 0.5 || !target.equals(lastTarget)) {
@@ -121,22 +122,24 @@ final class AreaMiningController {
         if (sweepTicks > 0) {
             sweepTicks--;
             float[] pitches = {0f, 45f, 80f, -45f, -80f};
-            mc.player.setYRot(mc.player.getYRot() + 30f);
-            mc.player.setXRot(pitches[(59 - sweepTicks) / 12]);
+            turnTowards(mc, mc.player.getYRot() + 48f, pitches[(59 - sweepTicks) / 12]);
             mc.options.keyAttack.setDown(lookingInside(mc));
             return;
         }
 
-        // Turn gradually instead of snapping.
         Vec3 to = Vec3.atCenterOf(target).subtract(mc.player.getEyePosition());
-        float yaw = (float)Math.toDegrees(Math.atan2(-to.x, to.z));
-        float pitch = (float)-Math.toDegrees(Math.atan2(to.y, Math.hypot(to.x, to.z)));
+        turnTowards(mc, yawTo(to), (float)-Math.toDegrees(Math.atan2(to.y, Math.hypot(to.x, to.z))));
+        mc.options.keyAttack.setDown(lookingInside(mc));
+    }
+
+    private float yawTo(Vec3 v) { return (float)Math.toDegrees(Math.atan2(-v.x, v.z)); }
+
+    // Turns a fraction of the way each tick, with a cap, so the camera never snaps.
+    private void turnTowards(Minecraft mc, float yaw, float pitch) {
         float dYaw = Mth.wrapDegrees(yaw - mc.player.getYRot());
         float dPitch = pitch - mc.player.getXRot();
-        mc.player.setYRot(mc.player.getYRot() + Mth.clamp(dYaw, -TURN, TURN));
-        mc.player.setXRot(mc.player.getXRot() + Mth.clamp(dPitch, -TURN, TURN));
-        // Keep swinging through the turn, but only at blocks inside the selected area.
-        mc.options.keyAttack.setDown(lookingInside(mc));
+        mc.player.setYRot(mc.player.getYRot() + Mth.clamp(dYaw*0.25f, -TURN, TURN));
+        mc.player.setXRot(mc.player.getXRot() + Mth.clamp(dPitch*0.25f, -TURN, TURN));
     }
 
     private boolean lookingInside(Minecraft mc) {
@@ -153,9 +156,11 @@ final class AreaMiningController {
         Vec3 delta = restPos.subtract(mc.player.position());
         boolean there = delta.length() <= SPEED;
         Vec3 next = there ? restPos : mc.player.position().add(delta.normalize().scale(SPEED));
+        mc.player.setNoGravity(there ? originalNoGravity : true);
         mc.player.setDeltaMovement(Vec3.ZERO);
         mc.player.setPos(next.x, next.y, next.z);
-        if (there) { mc.player.setYRot(restYaw); mc.player.setXRot(restPitch); }
+        velocity = Vec3.ZERO;
+        if (there) turnTowards(mc, restYaw, restPitch);
         mc.options.keyAttack.setDown(there);
     }
 
@@ -167,17 +172,6 @@ final class AreaMiningController {
 
     private int layers() { return (maxY-minY)/2 + 1; }
 
-    // Odd layers run the spiral backwards, so each layer starts where the last ended.
-    private BlockPos column(int n) {
-        int i = n % path.size();
-        return path.get((n / path.size()) % 2 == 0 ? i : path.size()-1-i);
-    }
-
-    private Vec3 cell(int n) {
-        BlockPos c = column(n);
-        return new Vec3(c.getX()+0.5, minY + 2*(n / path.size()), c.getZ()+0.5);
-    }
-
     // Stay on one layer until 90% of its blocks are gone, then take the closest layer with blocks.
     private BlockPos findTarget(Minecraft mc) {
         if (layer >= 0) {
@@ -186,7 +180,6 @@ final class AreaMiningController {
             if (left > layerStart / 10) return pick(mc);
             finished.put(layer, left);
         }
-        boolean fresh = layer < 0;
         layer = -1;
         double closest = Double.MAX_VALUE;
         for (int l = 0; l < layers(); l++) {
@@ -195,9 +188,7 @@ final class AreaMiningController {
             // A finished layer only counts again once it has more blocks than we left there.
             if (left > finished.getOrDefault(l, 0) && d < closest) { layer = l; layerStart = left; closest = d; }
         }
-        if (layer < 0) return null;
-        if (fresh) walker = layer*path.size() + nearestCell(layer, mc.player.blockPosition());
-        return pick(mc);
+        return layer < 0 ? null : pick(mc);
     }
 
     private int count(Minecraft mc, int l) {
@@ -212,39 +203,12 @@ final class AreaMiningController {
         BlockPos best = null;
         double bestDist = Double.MAX_VALUE;
         for (BlockPos p : BlockPos.betweenClosed(minX, y, minZ, maxX, Math.min(y+1, maxY), maxZ)) {
-            double d = p.distSqr(mc.player.blockPosition().above());
+            Vec3 to = Vec3.atCenterOf(p).subtract(mc.player.getEyePosition());
+            double turn = Math.abs(Mth.wrapDegrees(yawTo(to) - mc.player.getYRot()));
+            double d = to.length() + turn / 45.0;
             if (d < bestDist && needsMining(mc, p)) { best = p.immutable(); bestDist = d; }
         }
-        if (best != null) targetN = layer*path.size() + nearestCell(layer, best);
         return best;
-    }
-
-    // Where along the route to stand to reach a block.
-    private int nearestCell(int layer, BlockPos block) {
-        int best = 0;
-        double bestDist = Double.MAX_VALUE;
-        for (int i = 0; i < path.size(); i++) {
-            BlockPos c = column(layer*path.size() + i);
-            double d = Math.hypot(c.getX()-block.getX(), c.getZ()-block.getZ());
-            if (d < bestDist) { best = i; bestDist = d; }
-        }
-        return best;
-    }
-
-    // Snake in lanes three blocks apart, joined at the ends.
-    private void buildPath() {
-        path.clear();
-        int z = Math.min(minZ+1, maxZ);
-        boolean ahead = true;
-        while (true) {
-            for (int i=0; i<=maxX-minX; i++) path.add(new BlockPos(ahead ? minX+i : maxX-i, 0, z));
-            if (z+1 >= maxZ) break;
-            int next = Math.min(z+3, maxZ);
-            int endX = ahead ? maxX : minX;
-            for (int k=z+1; k<next; k++) path.add(new BlockPos(endX, 0, k));
-            z = next;
-            ahead = !ahead;
-        }
     }
 
     private void setCorner(boolean a, Minecraft mc) {
@@ -264,7 +228,7 @@ final class AreaMiningController {
         minZ=Math.min(first.getZ(),second.getZ()); maxZ=Math.max(first.getZ(),second.getZ());
         long volume=(long)(maxX-minX+1)*(maxY-minY+1)*(maxZ-minZ+1);
         if(volume>32768L){say.accept("§c[Flight Route] Area too large (maximum 32,768 blocks).§r");return;}
-        target=null; resting=false; lastSpot=null; sweepTicks=0; walker=0; layer=-1; finished.clear(); skipped.clear(); buildPath();
+        target=null; resting=false; lastSpot=null; sweepTicks=0; layer=-1; finished.clear(); skipped.clear(); velocity=Vec3.ZERO;
         originalNoGravity=mc.player.isNoGravity(); enabled=true;
         say.accept("§a[Flight Route] Flight started. M to stop.§r");
     }
