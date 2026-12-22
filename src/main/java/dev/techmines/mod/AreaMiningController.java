@@ -1,7 +1,9 @@
 package dev.techmines.mod;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
@@ -11,33 +13,22 @@ import java.nio.file.Path;
 import java.util.Properties;
 import java.util.function.Consumer;
 
-/** Bounded flight route for singleplayer and one approved server. It never interacts with or breaks blocks. */
+/** Bounded flight route. Mines the selected area from the top down. */
 final class AreaMiningController {
     private final Consumer<String> say;
     private final Path file;
     private BlockPos first, second;
     private boolean enabled, bDown, vDown, mDown, originalNoGravity;
     private long window;
-    private int x, z, y, minX, maxX, minY, maxY, minZ, maxZ;
-    private boolean forward = true;
-    private int layerStep = 3;
-    private Vec3 waypoint;
-    private static final double SPEED = 0.16;
-    private static final double ARRIVE_DISTANCE = 0.22;
-    // Change this to the server's address, exactly as it appears in your server list.
-    private static final String ALLOWED_SERVER = "play.example.net";
+    private int minX, maxX, minY, maxY, minZ, maxZ;
+    private BlockPos target;
+    private static final double SPEED = 0.35;
+    private static final double REACH = 4.5;
 
     AreaMiningController(Consumer<String> say, Path configDir) {
         this.say = say;
         file = configDir.resolve("techmines").resolve("mining-area.properties");
         load();
-    }
-
-    private boolean allowedHere(Minecraft mc) {
-        Object local = Reflect.tryCall(mc, "hasSingleplayerServer");
-        if (local instanceof Boolean sp && sp) return true;
-        var server = mc.getCurrentServer();
-        return server != null && server.ip.equalsIgnoreCase(ALLOWED_SERVER);
     }
 
     void tick(Minecraft mc) {
@@ -52,27 +43,49 @@ final class AreaMiningController {
             if (m && !mDown) toggle(mc);
             bDown=b; vDown=v; mDown=m;
         } else { bDown=vDown=mDown=false; }
-        if (!enabled || menuOpen(mc)) return;
+        if (!enabled) return;
+        if (menuOpen(mc)) { mc.options.keyAttack.setDown(false); return; }
 
-        // Gate: only runs in singleplayer or on the approved server.
-        if (!allowedHere(mc)) { stop(mc, "Flight route isn't enabled for this server."); return; }
+        if (target == null || !needsMining(mc, target)) target = findTarget(mc);
+        if (target == null) { stop(mc, "Area cleared."); return; }
 
-        Vec3 target = waypoint;
-        if (target == null) { waypoint = target = pointFor(x, y, z); }
+        // Hover just above the target. Rise first, then cross, then descend.
         Vec3 pos = mc.player.position();
-        Vec3 delta = target.subtract(pos);
-        if (delta.length() <= ARRIVE_DISTANCE) {
-            advance();
-            waypoint = pointFor(x, y, z);
-            target = waypoint;
-            delta = target.subtract(pos);
-        }
-        Vec3 direction = delta.lengthSqr() < 1.0e-8 ? Vec3.ZERO : delta.normalize();
-        Vec3 next = pos.add(direction.scale(Math.min(SPEED, delta.length())));
+        Vec3 goal = new Vec3(target.getX()+0.5, target.getY()+1.05, target.getZ()+0.5);
+        double flat = Math.hypot(goal.x-pos.x, goal.z-pos.z);
+        Vec3 step = goal;
+        if (pos.y < goal.y-0.1 && flat > 0.3) step = new Vec3(pos.x, goal.y, pos.z);
+        else if (flat > 0.3) step = new Vec3(goal.x, pos.y, goal.z);
+        Vec3 delta = step.subtract(pos);
+        Vec3 next = delta.length() <= SPEED ? step : pos.add(delta.normalize().scale(SPEED));
         mc.player.setNoGravity(true);
         mc.player.setDeltaMovement(Vec3.ZERO);
         mc.player.setPos(next.x, next.y, next.z);
-        aimAt(mc, boxCentre());
+
+        Vec3 centre = Vec3.atCenterOf(target);
+        boolean inReach = mc.player.getEyePosition().distanceTo(centre) <= REACH;
+        if (inReach) mc.player.lookAt(EntityAnchorArgument.Anchor.EYES, centre);
+        mc.options.keyAttack.setDown(inReach);
+    }
+
+    private boolean needsMining(Minecraft mc, BlockPos p) {
+        var state = mc.level.getBlockState(p);
+        return !state.isAir() && !(state.getBlock() instanceof LiquidBlock)
+                && state.getDestroySpeed(mc.level, p) >= 0;
+    }
+
+    // Highest unfinished layer first, then the closest block in it.
+    private BlockPos findTarget(Minecraft mc) {
+        for (int y = maxY; y >= minY; y--) {
+            BlockPos best = null;
+            double bestDist = Double.MAX_VALUE;
+            for (BlockPos p : BlockPos.betweenClosed(minX, y, minZ, maxX, y, maxZ)) {
+                double d = p.distSqr(mc.player.blockPosition());
+                if (d < bestDist && needsMining(mc, p)) { best = p.immutable(); bestDist = d; }
+            }
+            if (best != null) return best;
+        }
+        return null;
     }
 
     private void setCorner(boolean a, Minecraft mc) {
@@ -86,45 +99,22 @@ final class AreaMiningController {
 
     private void toggle(Minecraft mc) {
         if(enabled){stop(mc,"Flight route stopped.");return;}
-        if (!allowedHere(mc)) { say.accept("§c[Flight Route] Not enabled for this server.§r"); return; }
         if(first==null || second==null){say.accept("§c[Flight Route] Set corners first: B then V.§r");return;}
         minX=Math.min(first.getX(),second.getX()); maxX=Math.max(first.getX(),second.getX());
         minY=Math.min(first.getY(),second.getY()); maxY=Math.max(first.getY(),second.getY());
         minZ=Math.min(first.getZ(),second.getZ()); maxZ=Math.max(first.getZ(),second.getZ());
         long volume=(long)(maxX-minX+1)*(maxY-minY+1)*(maxZ-minZ+1);
         if(volume>32768L){say.accept("§c[Flight Route] Area too large (maximum 32,768 blocks).§r");return;}
-        layerStep=3; x=minX; y=minY; z=minZ; forward=true; waypoint=pointFor(x,y,z);
+        target=null;
         originalNoGravity=mc.player.isNoGravity(); enabled=true;
         say.accept("§a[Flight Route] Flight started. M to stop.§r");
     }
 
     private void stop(Minecraft mc, String message) {
-        enabled=false; waypoint=null;
+        enabled=false; target=null;
+        Minecraft.getInstance().options.keyAttack.setDown(false);
         if(mc.player!=null) mc.player.setNoGravity(originalNoGravity);
         say.accept("§e[Flight Route] "+message+"§r");
-    }
-
-    private Vec3 pointFor(int bx,int by,int bz) { return new Vec3(bx+0.5, by+0.7, bz+0.5); }
-    private Vec3 boxCentre() { return new Vec3((minX+maxX+1.0)/2.0,(minY+maxY+1.0)/2.0,(minZ+maxZ+1.0)/2.0); }
-
-    // Sweep X, reverse at each Z row, then rise three Y layers. Reset at the bottom after the top.
-    private void advance() {
-        if(forward) { if(x<maxX) x++; else if(z<maxZ){z++;forward=false;} else nextLayer(); }
-        else { if(x>minX) x--; else if(z<maxZ){z++;forward=true;} else nextLayer(); }
-    }
-    private void nextLayer() {
-        if(y+layerStep<=maxY){y+=layerStep;z=minZ;x=forward?maxX:minX;forward=!forward;}
-        else { y=minY; z=minZ; x=minX; forward=true; }
-    }
-
-    private void aimAt(Minecraft mc, Vec3 point) {
-        Object anchor=null;
-        try {
-            Class<?> c=Class.forName("net.minecraft.commands.arguments.EntityAnchorArgument$Anchor");
-            Object[] values=c.getEnumConstants();
-            if(values!=null) for(Object v:values) if(v.toString().equalsIgnoreCase("eyes")){anchor=v;break;}
-        } catch(Throwable ignored) { }
-        if(anchor!=null) Reflect.tryCall(mc.player,"lookAt",anchor,point);
     }
 
     private boolean menuOpen(Minecraft mc) {
