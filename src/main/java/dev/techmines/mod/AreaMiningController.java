@@ -33,7 +33,7 @@ final class AreaMiningController {
     private double pace = 1.0;
     private int pause;
     private float facing; // the way we're working; view stays within ARC of this
-    private static final float ARC = 70f, SWING = 70f, DRIFT = 1.5f;
+    private static final float ARC = 70f, SWING = 70f, DRIFT = 3f;
     private final Set<BlockPos> dead = new HashSet<>();          // would not break
     private final Map<BlockPos, Integer> broken = new HashMap<>(); // catches blocks that reappear
     private final Set<Block> wanted = new HashSet<>();           // empty means mine everything
@@ -126,9 +126,9 @@ final class AreaMiningController {
         double flat = Math.hypot(dx, dz);
         // Not hitting anything for a second: stop holding back and move right in.
         missTicks = lookingInside(mc) ? 0 : missTicks+1;
-        boolean closeIn = missTicks > 20;
+        boolean closeIn = missTicks > 10;
         // Still can't hit it after 2 seconds (probably hidden behind something): try another block.
-        if (missTicks > 40) {
+        if (missTicks > 80) {
             say.accept("§7[Debug] skipping " + target.toShortString() + ", looking at "
                     + (mc.hitResult instanceof BlockHitResult seen && seen.getType() == HitResult.Type.BLOCK
                         ? mc.level.getBlockState(seen.getBlockPos()).getBlock().getName().getString()
@@ -138,7 +138,7 @@ final class AreaMiningController {
             mc.player.setDeltaMovement(Vec3.ZERO);
             return;
         }
-        double move = Math.max(0, flat - (closeIn ? 1.0 : 2.0)); // never right underneath
+        double move = Math.max(0, flat - (closeIn ? 0.8 : 1.5)); // never right underneath
         // Stay at this height while the target is comfortably reachable from it.
         boolean level = !closeIn && target.getY() >= pos.y-1 && target.getY() <= pos.y+3;
         double dy = level ? 0 : Math.max(minY, target.getY()-1) - pos.y;
@@ -192,9 +192,8 @@ final class AreaMiningController {
                 : Mth.wrapDegrees(yawTo(to) - facing);
         if (Math.abs(rel) > SWING) {
             facing += Math.signum(rel) * DRIFT;
-            missTicks = 0; // don't give up on it while still swinging round
         }
-        turnTowards(mc, facing + Mth.clamp(rel, -SWING, SWING), Mth.clamp(pitch, -50f, 60f));
+        turnTowards(mc, facing + Mth.clamp(rel, -SWING, SWING), Mth.clamp(pitch, -65f, 75f));
         mc.options.keyAttack.setDown(lookingInside(mc));
     }
 
