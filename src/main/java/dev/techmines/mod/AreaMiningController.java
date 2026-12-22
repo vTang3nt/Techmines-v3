@@ -25,7 +25,7 @@ final class AreaMiningController {
     private final Consumer<String> say;
     private final Path file;
     private BlockPos first, second;
-    private boolean enabled, bDown, vDown, mDown, originalNoGravity;
+    private boolean enabled, bDown, vDown, mDown, originalFlying;
     private long window;
     private int minX, maxX, minY, maxY, minZ, maxZ;
     private BlockPos target;
@@ -39,12 +39,10 @@ final class AreaMiningController {
     private final Set<BlockPos> skipped = new HashSet<>();
     private int ticksOnTarget, idleTicks;
     private Vec3 restPos, lastSpot;
-    private int stuckTicks, lastCount, missTicks, layer = -1, layerStart;
-    private final Map<Integer, Integer> finished = new HashMap<>();
+    private int stuckTicks, lastCount, missTicks;
     private float restYaw, restPitch;
     private boolean nDown, resting;
     private static final float TURN = 18f;
-    private static final int BAND = 4; // blocks cleared from each standing level
     private static final double SPEED = 0.28;
     private static final double REACH = 4.5;
 
@@ -87,7 +85,7 @@ final class AreaMiningController {
         // Resting at the automine spot: check once a second for the mine refilling.
         if (resting) {
             if (++idleTicks % 20 != 0 || findTarget(mc) == null) { rest(mc); return; }
-            resting = false; layer = -1; target = null; skipped.clear(); dead.clear(); broken.clear();
+            resting = false; target = null; skipped.clear(); dead.clear(); broken.clear();
         }
 
         if (target == null || !needsMining(mc, target)) {
@@ -135,7 +133,9 @@ final class AreaMiningController {
                     + " | speed " + Math.round(pace*100) + "%§r");
         }
         double move = Math.max(0, flat - (closeIn ? 1.0 : 2.0)); // never right underneath
-        double dy = (closeIn ? Math.max(minY, target.getY()-1) : minY + BAND*layer) - pos.y;
+        // Stay at this height while the target is comfortably reachable from it.
+        boolean level = !closeIn && target.getY() >= pos.y-1 && target.getY() <= pos.y+3;
+        double dy = level ? 0 : Math.max(minY, target.getY()-1) - pos.y;
         // Outside the area (or above it): come back over the top before descending.
         boolean outside = pos.x < minX || pos.x > maxX+1 || pos.z < minZ || pos.z > maxZ+1;
         if (outside) { move = flat; dy = Math.max(0, dy); }
@@ -159,25 +159,23 @@ final class AreaMiningController {
         }
 
         // Move by velocity so the game interpolates between ticks (setPos looked like micro steps).
-        if (layer == 0 && pos.y - minY < 0.6) {
-            mc.player.getAbilities().flying = false;
-            mc.player.setNoGravity(originalNoGravity);
+        if (!mc.player.getAbilities().mayfly || (pos.y - minY < 0.6 && target.getY() <= minY+3)) {
+            setFlying(mc, false);
             mc.player.setDeltaMovement(velocity.x, mc.player.getDeltaMovement().y, velocity.z);
             expected = new Vec3(next.x, pos.y, next.z);
         } else {
-            mc.player.setNoGravity(true);
+            setFlying(mc, true);
             mc.player.setDeltaMovement(velocity);
             expected = next;
         }
 
         // Every 2 seconds: if nothing was mined and we haven't moved, search for a different block.
         if (++stuckTicks >= 40) {
-            int left = count(mc, layer);
-            if (left < lastCount) skipped.clear(); // progress, so earlier misses are worth retrying
+            if (broken.size() > lastCount) skipped.clear(); // progress, so earlier misses are worth retrying
             else if (lastSpot != null && mc.player.position().distanceTo(lastSpot) < 0.5) {
                 skipped.add(target); target = null; velocity = Vec3.ZERO;
             }
-            lastCount = left; lastSpot = mc.player.position(); stuckTicks = 0;
+            lastCount = broken.size(); lastSpot = mc.player.position(); stuckTicks = 0;
             if (target == null) return;
         }
 
@@ -214,13 +212,21 @@ final class AreaMiningController {
     private void rest(Minecraft mc) {
         Vec3 delta = restPos.subtract(mc.player.position());
         boolean there = delta.length() <= 0.15;
-        mc.player.setNoGravity(there ? originalNoGravity : true);
+        if (mc.player.getAbilities().mayfly && !there) setFlying(mc, true);
         mc.player.setDeltaMovement(there ? Vec3.ZERO
                 : delta.normalize().scale(Math.min(SPEED*pace, delta.length())));
         expected = null;
         velocity = Vec3.ZERO;
         if (there) turnTowards(mc, restYaw, restPitch);
         mc.options.keyAttack.setDown(there);
+    }
+
+    // Same as double-tapping jump: uses the flight the server gave you, and tells the server.
+    private void setFlying(Minecraft mc, boolean on) {
+        var abilities = mc.player.getAbilities();
+        if (abilities.flying == on) return;
+        abilities.flying = on;
+        mc.player.onUpdateAbilities();
     }
 
     private boolean inArea(BlockPos a) {
@@ -252,43 +258,20 @@ final class AreaMiningController {
                 && state.getDestroySpeed(mc.level, p) >= 0 && !skipped.contains(p) && !dead.contains(p);
     }
 
-    private int layers() { return (maxY-minY)/BAND + 1; }
-
-    // Stay on one layer until 90% of its blocks are gone, then take the closest layer with blocks.
+    // Whole area, any height: favour blocks with many others around them that are also close.
     private BlockPos findTarget(Minecraft mc) {
-        if (layer >= 0) {
-            int left = count(mc, layer);
-            layerStart = Math.max(layerStart, left);
-            if (left > layerStart / 10) return pick(mc);
-            finished.put(layer, left);
-        }
-        layer = -1;
-        double closest = Double.MAX_VALUE;
-        for (int l = 0; l < layers(); l++) {
-            int left = count(mc, l);
-            double d = Math.abs(minY + BAND*l - mc.player.getY());
-            // A finished layer only counts again once it has more blocks than we left there.
-            if (left > finished.getOrDefault(l, 0) && d < closest) { layer = l; layerStart = left; closest = d; }
-        }
-        return layer < 0 ? null : pick(mc);
-    }
-
-    private int count(Minecraft mc, int l) {
-        int y = minY + BAND*l, n = 0;
-        for (BlockPos p : BlockPos.betweenClosed(minX, y, minZ, maxX, Math.min(y+BAND-1, maxY), maxZ))
-            if (selected(mc, p)) n++;
-        return n;
-    }
-
-    private BlockPos pick(Minecraft mc) {
-        int y = minY + BAND*layer;
+        Vec3 eye = mc.player.getEyePosition();
         BlockPos best = null;
-        double bestDist = Double.MAX_VALUE;
-        for (BlockPos p : BlockPos.betweenClosed(minX, y, minZ, maxX, Math.min(y+BAND-1, maxY), maxZ)) {
-            Vec3 to = Vec3.atCenterOf(p).subtract(mc.player.getEyePosition());
-            double turn = Math.abs(Mth.wrapDegrees(yawTo(to) - mc.player.getYRot()));
-            double d = to.length() + turn / 45.0;
-            if (d < bestDist && selected(mc, p)) { best = p.immutable(); bestDist = d; }
+        double bestScore = 0;
+        for (BlockPos p : BlockPos.betweenClosed(minX, minY, minZ, maxX, maxY, maxZ)) {
+            if (!selected(mc, p)) continue;
+            double dist = Vec3.atCenterOf(p).distanceTo(eye);
+            if (27.0 / ((dist+2)*(dist+2)) <= bestScore) continue; // too far to win
+            int near = 0;
+            for (BlockPos q : BlockPos.betweenClosed(p.getX()-1, p.getY()-1, p.getZ()-1, p.getX()+1, p.getY()+1, p.getZ()+1))
+                if (inArea(q) && selected(mc, q)) near++;
+            double score = near / ((dist+2)*(dist+2));
+            if (score > bestScore) { bestScore = score; best = p.immutable(); }
         }
         return best;
     }
@@ -310,15 +293,15 @@ final class AreaMiningController {
         minZ=Math.min(first.getZ(),second.getZ()); maxZ=Math.max(first.getZ(),second.getZ());
         long volume=(long)(maxX-minX+1)*(maxY-minY+1)*(maxZ-minZ+1);
         if(volume>32768L){say.accept("§c[Flight Route] Area too large (maximum 32,768 blocks).§r");return;}
-        target=null; resting=false; lastSpot=null; stuckTicks=0; lastCount=0; missTicks=0; layer=-1; finished.clear(); skipped.clear(); velocity=Vec3.ZERO; dead.clear(); broken.clear(); expected=null; pace=1.0; pause=0;
-        originalNoGravity=mc.player.isNoGravity(); enabled=true;
+        target=null; resting=false; lastSpot=null; stuckTicks=0; lastCount=0; missTicks=0; skipped.clear(); velocity=Vec3.ZERO; dead.clear(); broken.clear(); expected=null; pace=1.0; pause=0;
+        originalFlying=mc.player.getAbilities().flying; enabled=true;
         say.accept("§a[Flight Route] Flight started. M to stop.§r");
     }
 
     private void stop(Minecraft mc, String message) {
         enabled=false; target=null;
         Minecraft.getInstance().options.keyAttack.setDown(false);
-        if(mc.player!=null) mc.player.setNoGravity(originalNoGravity);
+        if(mc.player!=null) setFlying(mc, originalFlying && mc.player.getAbilities().mayfly);
         say.accept("§e[Flight Route] "+message+"§r");
     }
 
