@@ -103,7 +103,7 @@ final class AreaMiningController {
         // If the mine refills around you, dig out your head and feet first.
         BlockPos body = mc.player.blockPosition();
         BlockPos stuck = needsMining(mc, body.above()) ? body.above() : needsMining(mc, body) ? body : null;
-        if (stuck != null && inArea(stuck) && !dead.contains(stuck) && !stuck.equals(target)) { target = stuck; ticksOnTarget = 0; }
+        if (stuck != null && inArea(stuck) && selected(mc, stuck) && !stuck.equals(target)) { target = stuck; ticksOnTarget = 0; }
         // Give up on a block that takes over 10 seconds.
         if (++ticksOnTarget > 100) { skipped.add(target); dead.add(target); target = null; mc.options.keyAttack.setDown(false); return; }
 
@@ -125,7 +125,7 @@ final class AreaMiningController {
         // Not hitting anything for a second: stop holding back and move right in.
         missTicks = lookingInside(mc) ? 0 : missTicks+1;
         boolean closeIn = missTicks > 20;
-        double move = closeIn ? flat : Math.max(0, flat-2.0);
+        double move = Math.max(0, flat - (closeIn ? 1.0 : 2.0)); // never right underneath
         double dy = (closeIn ? Math.max(minY, target.getY()-1) : minY + BAND*layer) - pos.y;
         // Outside the area (or above it): come back over the top before descending.
         boolean outside = pos.x < minX || pos.x > maxX+1 || pos.z < minZ || pos.z > maxZ+1;
@@ -137,7 +137,7 @@ final class AreaMiningController {
         // Never fly into a block: mine it first.
         // If the way is blocked: mine it when it's in the area, otherwise slide or rise around it.
         BlockPos blocker = blockedBy(mc, next);
-        if (blocker != null && inArea(blocker) && !dead.contains(blocker)) {
+        if (blocker != null && inArea(blocker) && selected(mc, blocker)) {
             skipped.remove(blocker);
             velocity = Vec3.ZERO; next = pos;
             if (!blocker.equals(target)) { target = blocker; ticksOnTarget = 0; }
@@ -187,7 +187,7 @@ final class AreaMiningController {
         mc.player.yRotO = mc.player.getYRot();
         mc.player.xRotO = mc.player.getXRot();
         mc.player.setYRot(mc.player.getYRot() + Mth.clamp(dYaw*0.4f, -TURN, TURN));
-        mc.player.setXRot(mc.player.getXRot() + Mth.clamp(dPitch*0.4f, -TURN, TURN));
+        mc.player.setXRot(Mth.clamp(mc.player.getXRot() + Mth.clamp(dPitch*0.4f, -TURN, TURN), -70f, 90f));
     }
 
     private boolean lookingInside(Minecraft mc) {
