@@ -124,7 +124,11 @@ final class TechMinesScreen extends Screen {
                 add(left,y,w,"Chat readout: " + on(c.settings.chatReadout), () -> c.settings.chatReadout = !c.settings.chatReadout); y += 27;
                 add(left,y,w,"Debug logging: " + on(c.settings.debugLog), () -> c.settings.debugLog = !c.settings.debugLog); y += 27;
                 add(left,y,w,"Module detection: " + on(c.settings.moduleDetection), () -> c.settings.moduleDetection = !c.settings.moduleDetection); y += 27;
-                add(left,y,w,"Save settings now", c::saveAll);
+                add(left,y,w,"Save settings now", c::saveAll); y += 27;
+                add(left,y,w,"Mining route: add waypoint at current position", TechMinesMod::addMiningWaypoint); y += 27;
+                add(left,y,w,"Waypoints saved: " + TechMinesMod.miningWaypointCount(), () -> {}); y += 27;
+                add(left,y,w,"Clear mining waypoints", TechMinesMod::clearMiningWaypoints); y += 27;
+                add(left,y,w,"Press M to start/stop ordered mining route", () -> {});
             }
         }
         contentRows = rows.size();

@@ -36,3 +36,10 @@ Use `/tm capsule add <exact name>` to register a capsule (for example `/tm capsu
 ## Inventory slot locks
 
 Open a normal inventory or container and middle-click a slot in your own 36-slot inventory to toggle its lock. A cyan marker is drawn on locked slots. Locked slots block direct clicks, drag placement, shift-click transfers, drop-key actions, hotbar number-key swaps and offhand swaps. Q and F are also blocked in normal gameplay when the selected hotbar slot is locked. Lock data is saved in `config/techmines/locked-slots.json`; locks apply to the slot, not the item.
+
+## Mining Test Helper (authorised test servers)
+
+Press **M** to toggle the Mining Test helper. While enabled, it holds the game's normal attack/mining input. You steer and fly manually; it does not navigate the mine or automate flight paths. Press **M** again to stop. Opening a menu, disconnecting, or leaving the world stops it and releases the attack input. This helper is not designed to conceal automation or bypass anti-cheat.
+
+## Mining waypoint test helper
+Open TechMines with K, go to General, and click “Mining route: add waypoint at current position” at each point in the mine. Click “Clear mining waypoints” to reset the route. Press M to start or stop. The helper flies toward the saved points in the order they were added while holding the normal mine input. It stops if a menu opens or the player leaves the world. Use only where automated mining is permitted.

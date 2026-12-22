@@ -34,6 +34,7 @@ public final class TechMinesMod implements ClientModInitializer {
     public static final Logger LOGGER = LoggerFactory.getLogger("techmines");
     private static TechMinesCore core;
     private static FishingController fishing;
+    private static MiningTestController miningTest;
     private static final ConcurrentLinkedQueue<String> READOUT = new ConcurrentLinkedQueue<>();
     private static int tickCounter;
     private static boolean warnedNoChat;
@@ -48,6 +49,9 @@ public final class TechMinesMod implements ClientModInitializer {
     public static TechMinesCore core() { return core; }
 
     static HudModel.FishingInfo fishingInfo() { return fishing == null ? HudModel.FishingInfo.OFF : fishing.info(); }
+    static void addMiningWaypoint() { if (miningTest != null) miningTest.addWaypoint(Minecraft.getInstance()); }
+    static void clearMiningWaypoints() { if (miningTest != null) miningTest.clearWaypoints(); }
+    static int miningWaypointCount() { return miningTest == null ? 0 : miningTest.waypointCount(); }
 
     @Override
     public void onInitializeClient() {
@@ -56,6 +60,7 @@ public final class TechMinesMod implements ClientModInitializer {
         InventoryLocks.init();
         core = new TechMinesCore(FabricLoader.getInstance().getConfigDir().resolve("techmines"), Clock.SYSTEM, LOGGER::info);
         fishing = new FishingController(READOUT::add);
+        miningTest = new MiningTestController(READOUT::add);
 
         // Count only blocks the local player successfully breaks, not extra blocks removed by server-side blast effects.
         ClientPlayerBlockBreakEvents.AFTER.register((level, player, pos, state) -> {
@@ -105,6 +110,7 @@ public final class TechMinesMod implements ClientModInitializer {
                 try { core.heartbeat(client.player != null); core.tick(); } catch (Throwable t) { LOGGER.error("tick failed", t); }
             }
             try { fishing.tick(client, core.settings); } catch (Throwable t) { LOGGER.error("auto fish tick failed", t); }
+            try { miningTest.tick(client); } catch (Throwable t) { LOGGER.error("mining test tick failed", t); }
             try {
                 if (client.player != null && TechMinesKeyMappings.OPEN_GUI.consumeClick()) {
                     client.gui.setScreen(new TechMinesScreen());
