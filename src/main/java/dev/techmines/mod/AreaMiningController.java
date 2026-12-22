@@ -28,7 +28,10 @@ final class AreaMiningController {
     private BlockPos target;
     private final List<BlockPos> path = new ArrayList<>();
     private final Set<BlockPos> skipped = new HashSet<>();
-    private int walker, ticksOnTarget;
+    private int walker, ticksOnTarget, targetN, idleTicks;
+    private Vec3 restPos;
+    private float restYaw, restPitch;
+    private boolean nDown, resting;
     private static final float TURN = 20f;
     private static final double SPEED = 0.2;
     private static final double REACH = 4.5;
@@ -50,12 +53,32 @@ final class AreaMiningController {
             if (v && !vDown) setCorner(false, mc);
             if (m && !mDown) toggle(mc);
             bDown=b; vDown=v; mDown=m;
+            boolean n = GLFW.glfwGetKey(h, GLFW.GLFW_KEY_N) == GLFW.GLFW_PRESS;
+            if (n && !nDown) {
+                restPos = mc.player.position(); restYaw = mc.player.getYRot(); restPitch = mc.player.getXRot();
+                say.accept("§a[Flight Route] Automine spot saved.§r");
+            }
+            nDown=n;
         } else { bDown=vDown=mDown=false; }
         if (!enabled) return;
         if (menuOpen(mc)) { mc.options.keyAttack.setDown(false); return; }
 
+        // Resting at the automine spot: check once a second for the mine refilling.
+        if (resting) {
+            if (++idleTicks % 20 != 0 || findTarget(mc) == null) { rest(mc); return; }
+            resting = false; walker = 0; target = null; skipped.clear();
+        }
+
         if (target == null || !needsMining(mc, target)) { target = findTarget(mc); ticksOnTarget = 0; }
-        if (target == null) { stop(mc, "Area cleared."); return; }
+        if (target == null) {
+            if (restPos == null) stop(mc, "Area cleared.");
+            else { resting = true; idleTicks = 0; rest(mc); }
+            return;
+        }
+        // If the mine refills around you, dig out your head and feet first.
+        BlockPos body = mc.player.blockPosition();
+        BlockPos stuck = needsMining(mc, body.above()) ? body.above() : needsMining(mc, body) ? body : null;
+        if (stuck != null && !stuck.equals(target)) { target = stuck; ticksOnTarget = 0; }
         // Give up on a block that takes over 10 seconds.
         if (++ticksOnTarget > 200) { skipped.add(target); target = null; mc.options.keyAttack.setDown(false); return; }
 
@@ -63,10 +86,15 @@ final class AreaMiningController {
         Vec3 pos = mc.player.position();
         Vec3 goal = cell(walker);
         boolean far = Math.hypot(target.getX()+0.5-pos.x, target.getZ()+0.5-pos.z) > 2.5
-                || target.getY() > goal.y+2;
-        if (pos.distanceTo(goal) < 0.05 && far && walker+1 < path.size()*layers()) {
-            BlockPos feet = BlockPos.containing(cell(walker+1));
-            if (!needsMining(mc, feet) && !needsMining(mc, feet.above())) goal = cell(++walker);
+                || target.getY() > goal.y+2 || target.getY() < goal.y;
+        int step = Integer.signum(targetN - walker); // backwards too, after a refill
+        if (pos.distanceTo(goal) < 0.05 && far && step != 0) {
+            BlockPos feet = BlockPos.containing(cell(walker+step));
+            // Anything left in the way (even a block given up on earlier) becomes the target.
+            skipped.remove(feet); skipped.remove(feet.above());
+            BlockPos blocker = needsMining(mc, feet.above()) ? feet.above() : needsMining(mc, feet) ? feet : null;
+            if (blocker == null) { walker += step; goal = cell(walker); }
+            else if (!blocker.equals(target)) { target = blocker; ticksOnTarget = 0; }
         }
         Vec3 delta = goal.subtract(pos);
         Vec3 next = delta.length() <= SPEED ? goal : pos.add(delta.normalize().scale(SPEED));
@@ -83,6 +111,16 @@ final class AreaMiningController {
         mc.player.setYRot(mc.player.getYRot() + Mth.clamp(dYaw, -TURN, TURN));
         mc.player.setXRot(mc.player.getXRot() + Mth.clamp(dPitch, -TURN, TURN));
         mc.options.keyAttack.setDown(to.length() <= REACH && Math.abs(dYaw) <= TURN && Math.abs(dPitch) <= TURN);
+    }
+
+    private void rest(Minecraft mc) {
+        Vec3 delta = restPos.subtract(mc.player.position());
+        boolean there = delta.length() <= SPEED;
+        Vec3 next = there ? restPos : mc.player.position().add(delta.normalize().scale(SPEED));
+        mc.player.setDeltaMovement(Vec3.ZERO);
+        mc.player.setPos(next.x, next.y, next.z);
+        if (there) { mc.player.setYRot(restYaw); mc.player.setXRot(restPitch); }
+        mc.options.keyAttack.setDown(there);
     }
 
     private boolean needsMining(Minecraft mc, BlockPos p) {
@@ -107,8 +145,8 @@ final class AreaMiningController {
     private BlockPos findTarget(Minecraft mc) {
         for (int n = 0; n < path.size()*layers(); n++) {
             BlockPos low = BlockPos.containing(cell(n));
-            if (needsMining(mc, low.above()) && low.getY() < maxY) return low.above();
-            if (needsMining(mc, low)) return low;
+            if (needsMining(mc, low.above()) && low.getY() < maxY) { targetN = n; return low.above(); }
+            if (needsMining(mc, low)) { targetN = n; return low; }
         }
         return null;
     }
@@ -143,7 +181,7 @@ final class AreaMiningController {
         minZ=Math.min(first.getZ(),second.getZ()); maxZ=Math.max(first.getZ(),second.getZ());
         long volume=(long)(maxX-minX+1)*(maxY-minY+1)*(maxZ-minZ+1);
         if(volume>32768L){say.accept("§c[Flight Route] Area too large (maximum 32,768 blocks).§r");return;}
-        target=null; walker=0; skipped.clear(); buildPath();
+        target=null; resting=false; walker=0; skipped.clear(); buildPath();
         originalNoGravity=mc.player.isNoGravity(); enabled=true;
         say.accept("§a[Flight Route] Flight started. M to stop.§r");
     }
