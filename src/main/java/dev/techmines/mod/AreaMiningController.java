@@ -39,8 +39,7 @@ final class AreaMiningController {
     private final Set<BlockPos> skipped = new HashSet<>();
     private int ticksOnTarget, idleTicks;
     private Vec3 restPos, lastSpot;
-    private BlockPos lastTarget;
-    private int stuckTicks, sweepTicks, layer = -1, layerStart;
+    private int stuckTicks, lastCount, missTicks, layer = -1, layerStart;
     private final Map<Integer, Integer> finished = new HashMap<>();
     private float restYaw, restPitch;
     private boolean nDown, resting;
@@ -123,8 +122,11 @@ final class AreaMiningController {
         pace = Math.min(1.0, pace + 0.002);
         double dx = target.getX()+0.5-pos.x, dz = target.getZ()+0.5-pos.z;
         double flat = Math.hypot(dx, dz);
-        double move = Math.max(0, flat-2.0);
-        double dy = minY + BAND*layer - pos.y;
+        // Not hitting anything for a second: stop holding back and move right in.
+        missTicks = lookingInside(mc) ? 0 : missTicks+1;
+        boolean closeIn = missTicks > 20;
+        double move = closeIn ? flat : Math.max(0, flat-2.0);
+        double dy = (closeIn ? Math.max(minY, target.getY()-1) : minY + BAND*layer) - pos.y;
         // Outside the area (or above it): come back over the top before descending.
         boolean outside = pos.x < minX || pos.x > maxX+1 || pos.z < minZ || pos.z > maxZ+1;
         if (outside) { move = flat; dy = Math.max(0, dy); }
@@ -159,16 +161,15 @@ final class AreaMiningController {
             expected = next;
         }
 
-        // Same place and same target for 3 seconds: sweep the view around to break free.
-        if (lastSpot == null || mc.player.position().distanceTo(lastSpot) > 0.5 || !target.equals(lastTarget) || outside) {
-            lastSpot = mc.player.position(); lastTarget = target; stuckTicks = 0;
-        } else if (++stuckTicks > 60) { sweepTicks = 60; stuckTicks = 0; }
-        if (sweepTicks > 0) {
-            sweepTicks--;
-            float[] pitches = {0f, 45f, 80f, -45f, -80f};
-            turnTowards(mc, mc.player.getYRot() + 48f, pitches[(59 - sweepTicks) / 12]);
-            mc.options.keyAttack.setDown(lookingInside(mc));
-            return;
+        // Every 2 seconds: if nothing was mined and we haven't moved, search for a different block.
+        if (++stuckTicks >= 40) {
+            int left = count(mc, layer);
+            if (left < lastCount) skipped.clear(); // progress, so earlier misses are worth retrying
+            else if (lastSpot != null && mc.player.position().distanceTo(lastSpot) < 0.5) {
+                skipped.add(target); target = null; velocity = Vec3.ZERO;
+            }
+            lastCount = left; lastSpot = mc.player.position(); stuckTicks = 0;
+            if (target == null) return;
         }
 
         Vec3 to = Vec3.atCenterOf(target).subtract(mc.player.getEyePosition());
@@ -300,7 +301,7 @@ final class AreaMiningController {
         minZ=Math.min(first.getZ(),second.getZ()); maxZ=Math.max(first.getZ(),second.getZ());
         long volume=(long)(maxX-minX+1)*(maxY-minY+1)*(maxZ-minZ+1);
         if(volume>32768L){say.accept("§c[Flight Route] Area too large (maximum 32,768 blocks).§r");return;}
-        target=null; resting=false; lastSpot=null; sweepTicks=0; layer=-1; finished.clear(); skipped.clear(); velocity=Vec3.ZERO; dead.clear(); broken.clear(); expected=null; pace=1.0; pause=0;
+        target=null; resting=false; lastSpot=null; stuckTicks=0; lastCount=0; missTicks=0; layer=-1; finished.clear(); skipped.clear(); velocity=Vec3.ZERO; dead.clear(); broken.clear(); expected=null; pace=1.0; pause=0;
         originalNoGravity=mc.player.isNoGravity(); enabled=true;
         say.accept("§a[Flight Route] Flight started. M to stop.§r");
     }
