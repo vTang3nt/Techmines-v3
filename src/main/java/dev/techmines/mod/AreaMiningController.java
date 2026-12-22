@@ -85,7 +85,10 @@ final class AreaMiningController {
             if (empty instanceof Boolean b && !b) continue;
             Object hardness=Reflect.tryCall(state,"getDestroySpeed",mc.level,p);
             if (hardness instanceof Number n && n.doubleValue()<0) continue;
-            double d=origin.distToCenterSqr(p.getCenter());
+            double dx=(origin.getX()+0.5)-(x+0.5);
+            double dy=(origin.getY()+0.5)-(y+0.5);
+            double dz=(origin.getZ()+0.5)-(z+0.5);
+            double d=dx*dx+dy*dy+dz*dz;
             if(d<bestDistance){bestDistance=d;best=p;}
         }
         if(best!=null) say.accept("§b[Mining Test] Target selected: " + best.toShortString() + "§r");
