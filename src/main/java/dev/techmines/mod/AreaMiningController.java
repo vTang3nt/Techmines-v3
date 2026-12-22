@@ -4,6 +4,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.LiquidBlock;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
@@ -29,11 +31,13 @@ final class AreaMiningController {
     private final List<BlockPos> path = new ArrayList<>();
     private final Set<BlockPos> skipped = new HashSet<>();
     private int walker, ticksOnTarget, targetN, idleTicks;
-    private Vec3 restPos;
+    private Vec3 restPos, lastSpot;
+    private BlockPos lastTarget;
+    private int stuckTicks, sweepTicks;
     private float restYaw, restPitch;
     private boolean nDown, resting;
-    private static final float TURN = 20f;
-    private static final double SPEED = 0.2;
+    private static final float TURN = 45f;
+    private static final double SPEED = 0.28;
     private static final double REACH = 4.5;
 
     AreaMiningController(Consumer<String> say, Path configDir) {
@@ -102,6 +106,19 @@ final class AreaMiningController {
         mc.player.setDeltaMovement(Vec3.ZERO);
         mc.player.setPos(next.x, next.y, next.z);
 
+        // Same place and same target for 3 seconds: sweep the view around to break free.
+        if (lastSpot == null || mc.player.position().distanceTo(lastSpot) > 0.5 || !target.equals(lastTarget)) {
+            lastSpot = mc.player.position(); lastTarget = target; stuckTicks = 0;
+        } else if (++stuckTicks > 60) { sweepTicks = 60; stuckTicks = 0; }
+        if (sweepTicks > 0) {
+            sweepTicks--;
+            float[] pitches = {0f, 45f, 80f, -45f, -80f};
+            mc.player.setYRot(mc.player.getYRot() + 30f);
+            mc.player.setXRot(pitches[(59 - sweepTicks) / 12]);
+            mc.options.keyAttack.setDown(lookingInside(mc));
+            return;
+        }
+
         // Turn gradually instead of snapping.
         Vec3 to = Vec3.atCenterOf(target).subtract(mc.player.getEyePosition());
         float yaw = (float)Math.toDegrees(Math.atan2(-to.x, to.z));
@@ -110,7 +127,18 @@ final class AreaMiningController {
         float dPitch = pitch - mc.player.getXRot();
         mc.player.setYRot(mc.player.getYRot() + Mth.clamp(dYaw, -TURN, TURN));
         mc.player.setXRot(mc.player.getXRot() + Mth.clamp(dPitch, -TURN, TURN));
-        mc.options.keyAttack.setDown(to.length() <= REACH && Math.abs(dYaw) <= TURN && Math.abs(dPitch) <= TURN);
+        // Keep swinging through the turn, but only at blocks inside the selected area.
+        mc.options.keyAttack.setDown(lookingInside(mc));
+    }
+
+    private boolean lookingInside(Minecraft mc) {
+        boolean insideArea = false;
+        if (mc.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
+            BlockPos a = hit.getBlockPos();
+            insideArea = a.getX() >= minX && a.getX() <= maxX && a.getY() >= minY && a.getY() <= maxY
+                    && a.getZ() >= minZ && a.getZ() <= maxZ;
+        }
+        return insideArea;
     }
 
     private void rest(Minecraft mc) {
@@ -151,16 +179,12 @@ final class AreaMiningController {
         return null;
     }
 
-    // Outside ring first, spiralling in to the middle.
+    // Snake: along one row, step over, back along the next.
     private void buildPath() {
         path.clear();
-        int x0=minX, x1=maxX, z0=minZ, z1=maxZ;
-        while (x0<=x1 && z0<=z1) {
-            for (int x=x0; x<=x1; x++) path.add(new BlockPos(x,0,z0));
-            for (int z=z0+1; z<=z1; z++) path.add(new BlockPos(x1,0,z));
-            if (z1>z0) for (int x=x1-1; x>=x0; x--) path.add(new BlockPos(x,0,z1));
-            if (x1>x0) for (int z=z1-1; z>z0; z--) path.add(new BlockPos(x0,0,z));
-            x0++; x1--; z0++; z1--;
+        for (int z=minZ; z<=maxZ; z++) {
+            boolean ahead = (z-minZ) % 2 == 0;
+            for (int i=0; i<=maxX-minX; i++) path.add(new BlockPos(ahead ? minX+i : maxX-i, 0, z));
         }
     }
 
@@ -181,7 +205,7 @@ final class AreaMiningController {
         minZ=Math.min(first.getZ(),second.getZ()); maxZ=Math.max(first.getZ(),second.getZ());
         long volume=(long)(maxX-minX+1)*(maxY-minY+1)*(maxZ-minZ+1);
         if(volume>32768L){say.accept("§c[Flight Route] Area too large (maximum 32,768 blocks).§r");return;}
-        target=null; resting=false; walker=0; skipped.clear(); buildPath();
+        target=null; resting=false; lastSpot=null; sweepTicks=0; walker=0; skipped.clear(); buildPath();
         originalNoGravity=mc.player.isNoGravity(); enabled=true;
         say.accept("§a[Flight Route] Flight started. M to stop.§r");
     }
