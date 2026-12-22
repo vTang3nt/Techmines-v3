@@ -92,6 +92,8 @@ final class AreaMiningController {
             // A block that keeps coming back is protected: leave it alone.
             if (target != null && broken.merge(target, 1, Integer::sum) >= 3) dead.add(target);
             target = findTarget(mc); ticksOnTarget = 0;
+            // Everything left was skipped: go round and try them again.
+            if (target == null && !skipped.isEmpty()) { skipped.clear(); target = findTarget(mc); }
         }
         if (target == null) {
             if (restPos == null) stop(mc, "Area cleared.");
@@ -123,14 +125,16 @@ final class AreaMiningController {
         // Not hitting anything for a second: stop holding back and move right in.
         missTicks = lookingInside(mc) ? 0 : missTicks+1;
         boolean closeIn = missTicks > 20;
-        // Debug: if it hasn't hit anything for 3 seconds, say what it's trying to do.
-        if (missTicks > 0 && missTicks % 60 == 0) {
-            BlockPos inWay = blockedBy(mc, pos.add(velocity));
-            say.accept("§7[Debug] you " + mc.player.blockPosition().toShortString()
-                    + " | target " + target.toShortString()
-                    + " " + mc.level.getBlockState(target).getBlock().getName().getString()
-                    + " | in way " + (inWay == null ? "nothing" : inWay.toShortString())
-                    + " | speed " + Math.round(pace*100) + "%§r");
+        // Still can't hit it after 2 seconds (probably hidden behind something): try another block.
+        if (missTicks > 40) {
+            say.accept("§7[Debug] skipping " + target.toShortString() + ", looking at "
+                    + (mc.hitResult instanceof BlockHitResult seen && seen.getType() == HitResult.Type.BLOCK
+                        ? mc.level.getBlockState(seen.getBlockPos()).getBlock().getName().getString()
+                            + " " + seen.getBlockPos().toShortString()
+                        : "no block") + "§r");
+            skipped.add(target); target = null; missTicks = 0; velocity = Vec3.ZERO;
+            mc.player.setDeltaMovement(Vec3.ZERO);
+            return;
         }
         double move = Math.max(0, flat - (closeIn ? 1.0 : 2.0)); // never right underneath
         // Stay at this height while the target is comfortably reachable from it.
