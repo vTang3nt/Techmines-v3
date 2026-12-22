@@ -125,6 +125,15 @@ final class AreaMiningController {
         // Not hitting anything for a second: stop holding back and move right in.
         missTicks = lookingInside(mc) ? 0 : missTicks+1;
         boolean closeIn = missTicks > 20;
+        // Debug: if it hasn't hit anything for 3 seconds, say what it's trying to do.
+        if (missTicks > 0 && missTicks % 60 == 0) {
+            BlockPos inWay = blockedBy(mc, pos.add(velocity));
+            say.accept("§7[Debug] you " + mc.player.blockPosition().toShortString()
+                    + " | target " + target.toShortString()
+                    + " " + mc.level.getBlockState(target).getBlock().getName().getString()
+                    + " | in way " + (inWay == null ? "nothing" : inWay.toShortString())
+                    + " | speed " + Math.round(pace*100) + "%§r");
+        }
         double move = Math.max(0, flat - (closeIn ? 1.0 : 2.0)); // never right underneath
         double dy = (closeIn ? Math.max(minY, target.getY()-1) : minY + BAND*layer) - pos.y;
         // Outside the area (or above it): come back over the top before descending.
