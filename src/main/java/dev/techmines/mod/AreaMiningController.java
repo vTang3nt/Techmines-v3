@@ -32,7 +32,7 @@ final class AreaMiningController {
     private Vec3 velocity = Vec3.ZERO, expected;
     private double pace = 1.0;
     private int pause;
-    private int skipsInRow, recentre;
+    private int skipsInRow, sinceMined, travel, retries;
     private final Set<BlockPos> dead = new HashSet<>();          // would not break
     private final Map<BlockPos, Integer> broken = new HashMap<>(); // catches blocks that reappear
     private final Set<Block> wanted = new HashSet<>();           // empty means mine everything
@@ -86,16 +86,22 @@ final class AreaMiningController {
         // Resting at the automine spot: check once a second for the mine refilling.
         if (resting) {
             if (++idleTicks % 20 != 0 || findTarget(mc) == null) { rest(mc); return; }
-            resting = false; target = null; skipped.clear(); dead.clear(); broken.clear();
+            resting = false; retries = 0; target = null; mc.options.keyAttack.setDown(false); skipped.clear(); dead.clear(); broken.clear();
         }
 
         if (target == null || !needsMining(mc, target)) {
             // A block that keeps coming back is protected: leave it alone.
-            if (target != null) skipsInRow = 0;
+            if (target != null) { skipsInRow = 0; sinceMined = 0; retries = 0; }
             if (target != null && broken.merge(target, 1, Integer::sum) >= 3) dead.add(target);
             target = findTarget(mc); ticksOnTarget = 0;
             // Everything left was skipped: go round and try them again.
             if (target == null && !skipped.isEmpty()) { skipped.clear(); target = findTarget(mc); }
+        }
+        // Before calling it empty, give every skipped or given-up block another chance.
+        if (target == null && retries < 2 && !(dead.isEmpty() && skipped.isEmpty())) {
+            retries++; dead.clear(); skipped.clear(); broken.clear();
+            mc.options.keyAttack.setDown(false);
+            return;
         }
         if (target == null) {
             if (restPos == null) stop(mc, "Area cleared.");
@@ -136,6 +142,7 @@ final class AreaMiningController {
                         : "no block") + "§r");
             skipsInRow++; skipped.add(target); target = null; missTicks = 0; velocity = Vec3.ZERO;
             mc.player.setDeltaMovement(Vec3.ZERO);
+            mc.options.keyAttack.setDown(false);
             return;
         }
         double move = Math.max(0, flat - (closeIn ? 1.0 : 2.0)); // never right underneath
@@ -145,16 +152,16 @@ final class AreaMiningController {
         // Outside the area (or above it): come back over the top before descending.
         boolean outside = pos.x < minX || pos.x > maxX+1 || pos.z < minZ || pos.z > maxZ+1;
         if (outside) { move = flat; dy = Math.max(0, dy); }
-        // Three skips in a row without mining anything: head for the middle, then search afresh.
-        if (skipsInRow >= 3) {
-            skipsInRow = 0; recentre = 60;
-            say.accept("§7[Debug] stalled, moving to the centre§r");
-        }
-        if (recentre > 0) {
-            dx = (minX+maxX+1)/2.0 - pos.x; dz = (minZ+maxZ+1)/2.0 - pos.z;
-            flat = Math.hypot(dx, dz);
-            move = flat; dy = 0; missTicks = 0;
-            if (--recentre == 0 || flat < 1.0) { recentre = 0; target = null; skipped.clear(); return; }
+        // Stalled (3 skips, or 5 seconds with nothing mined): go and work a big cluster.
+        if (travel > 0) { travel--; missTicks = 0; }
+        if (++sinceMined > 100 || skipsInRow >= 3) {
+            sinceMined = 0; skipsInRow = 0; skipped.clear();
+            BlockPos cluster = biggestCluster(mc);
+            if (cluster != null) {
+                target = cluster; ticksOnTarget = 0; travel = 40;
+                say.accept("§7[Debug] stalled, moving to a bigger cluster at " + cluster.toShortString() + "§r");
+                return;
+            }
         }
         Vec3 want = new Vec3(flat > 0 ? dx/flat*move : 0, dy, flat > 0 ? dz/flat*move : 0); // no early slowdown: sprint until in reach
         if (want.length() > SPEED*pace) want = want.normalize().scale(SPEED*pace);
@@ -215,15 +222,11 @@ final class AreaMiningController {
     }
 
     private boolean lookingInside(Minecraft mc) {
-        boolean insideArea = false;
-        if (mc.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
-            BlockPos a = hit.getBlockPos();
-            insideArea = a.getX() >= minX && a.getX() <= maxX && a.getY() >= minY && a.getY() <= maxY
-                    && a.getZ() >= minZ && a.getZ() <= maxZ;
-        }
-        // With a U filter on, only swing at chosen types (or whatever is blocking the current target).
-        return insideArea && (wanted.isEmpty() || ((BlockHitResult)mc.hitResult).getBlockPos().equals(target)
-                || selected(mc, ((BlockHitResult)mc.hitResult).getBlockPos()));
+        // Cast a fresh ray with the angle just set, so a turning camera can't swing at a block outside.
+        HitResult ray = mc.player.pick(REACH, 1.0f, false);
+        if (!(ray instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) return false;
+        BlockPos a = hit.getBlockPos();
+        return inArea(a) && (wanted.isEmpty() || a.equals(target) || selected(mc, a));
     }
 
     private void rest(Minecraft mc) {
@@ -235,7 +238,7 @@ final class AreaMiningController {
         expected = null;
         velocity = Vec3.ZERO;
         if (there) turnTowards(mc, restYaw, restPitch);
-        mc.options.keyAttack.setDown(there);
+        mc.options.keyAttack.setDown(false); // the automine block does the mining
     }
 
     // Same as double-tapping jump: uses the flight the server gave you, and tells the server.
@@ -276,6 +279,20 @@ final class AreaMiningController {
     }
 
     // Whole area, any height: favour blocks with many others around them that are also close.
+    private BlockPos biggestCluster(Minecraft mc) {
+        BlockPos best = null;
+        double bestScore = 0;
+        for (BlockPos p : BlockPos.betweenClosed(minX, minY, minZ, maxX, maxY, maxZ)) {
+            if (!selected(mc, p)) continue;
+            int near = 0;
+            for (BlockPos q : BlockPos.betweenClosed(p.getX()-2, p.getY()-2, p.getZ()-2, p.getX()+2, p.getY()+2, p.getZ()+2))
+                if (inArea(q) && selected(mc, q)) near++;
+            double score = near - 0.5*Math.sqrt(p.distSqr(mc.player.blockPosition())); // nearer wins ties
+            if (best == null || score > bestScore) { bestScore = score; best = p.immutable(); }
+        }
+        return best;
+    }
+
     private BlockPos findTarget(Minecraft mc) {
         Vec3 eye = mc.player.getEyePosition();
         BlockPos best = null;
@@ -310,7 +327,7 @@ final class AreaMiningController {
         minZ=Math.min(first.getZ(),second.getZ()); maxZ=Math.max(first.getZ(),second.getZ());
         long volume=(long)(maxX-minX+1)*(maxY-minY+1)*(maxZ-minZ+1);
         if(volume>32768L){say.accept("§c[Flight Route] Area too large (maximum 32,768 blocks).§r");return;}
-        target=null; resting=false; lastSpot=null; stuckTicks=0; lastCount=0; missTicks=0; skipped.clear(); velocity=Vec3.ZERO; skipsInRow=0; recentre=0; dead.clear(); broken.clear(); expected=null; pace=1.0; pause=0;
+        target=null; resting=false; lastSpot=null; stuckTicks=0; lastCount=0; missTicks=0; skipped.clear(); velocity=Vec3.ZERO; skipsInRow=0; sinceMined=0; travel=0; retries=0; dead.clear(); broken.clear(); expected=null; pace=1.0; pause=0;
         originalFlying=mc.player.getAbilities().flying; enabled=true;
         say.accept("§a[Flight Route] Flight started. M to stop.§r");
     }
