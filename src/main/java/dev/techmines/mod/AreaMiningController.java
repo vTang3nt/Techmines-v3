@@ -13,7 +13,9 @@ import org.lwjgl.glfw.GLFW;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -32,7 +34,8 @@ final class AreaMiningController {
     private Vec3 velocity = Vec3.ZERO, expected;
     private double pace = 1.0;
     private int pause;
-    private int skipsInRow, sinceMined, travel, retries;
+    private int skipsInRow, sinceMined, travel, retries, wander;
+    private Vec3 travelStart, wanderDir;
     private final Set<BlockPos> dead = new HashSet<>();          // would not break
     private final Map<BlockPos, Integer> broken = new HashMap<>(); // catches blocks that reappear
     private final Set<Block> wanted = new HashSet<>();           // empty means mine everything
@@ -91,7 +94,7 @@ final class AreaMiningController {
 
         if (target == null || !needsMining(mc, target)) {
             // A block that keeps coming back is protected: leave it alone.
-            if (target != null) { skipsInRow = 0; sinceMined = 0; retries = 0; }
+            if (target != null) { skipsInRow = 0; sinceMined = 0; retries = 0; travel = 0; wander = 0; }
             if (target != null && broken.merge(target, 1, Integer::sum) >= 3) dead.add(target);
             target = findTarget(mc); ticksOnTarget = 0;
             // Everything left was skipped: go round and try them again.
@@ -153,21 +156,41 @@ final class AreaMiningController {
         boolean outside = pos.x < minX || pos.x > maxX+1 || pos.z < minZ || pos.z > maxZ+1;
         if (outside) { move = flat; dy = Math.max(0, dy); }
         // Stalled (3 skips, or 5 seconds with nothing mined): go and work a big cluster.
-        if (travel > 0) { travel--; missTicks = 0; }
+        if (travel > 0) {
+            missTicks = 0;
+            // Barely moved by the end of the trip: drift off in any open direction instead.
+            if (--travel == 0 && travelStart != null && pos.distanceTo(travelStart) < 1.0) {
+                List<Vec3> open = new ArrayList<>();
+                for (Vec3 d : new Vec3[]{ new Vec3(1,0,0), new Vec3(-1,0,0), new Vec3(0,0,1), new Vec3(0,0,-1), new Vec3(0,1,0) }) {
+                    Vec3 to = pos.add(d.scale(1.5));
+                    if (to.x > minX && to.x < maxX+1 && to.z > minZ && to.z < maxZ+1 && blockedBy(mc, pos.add(d)) == null) open.add(d);
+                }
+                if (!open.isEmpty()) { wanderDir = open.get((int)(Math.random()*open.size())); wander = 20; }
+            }
+        }
         if (++sinceMined > 100 || skipsInRow >= 3) {
             sinceMined = 0; skipsInRow = 0; skipped.clear();
             BlockPos cluster = biggestCluster(mc);
             if (cluster != null) {
-                target = cluster; ticksOnTarget = 0; travel = 40;
+                target = cluster; ticksOnTarget = 0; travel = 60; travelStart = pos;
                 say.accept("§7[Debug] stalled, moving to a bigger cluster at " + cluster.toShortString() + "§r");
                 return;
             }
+        }
+        if (travel > 0) { // go right up to the cluster, at its height
+            move = Math.max(0, flat - 0.5);
+            dy = Math.max(minY, target.getY()-1) - pos.y;
         }
         Vec3 want = new Vec3(flat > 0 ? dx/flat*move : 0, dy, flat > 0 ? dz/flat*move : 0); // no early slowdown: sprint until in reach
         if (want.length() > SPEED*pace) want = want.normalize().scale(SPEED*pace);
         velocity = velocity.add(want.subtract(velocity).scale(0.4)); // ease in and out
         Vec3 next = pos.add(velocity);
         // Never fly into a block: mine it first.
+        if (wander > 0) {
+            wander--;
+            velocity = wanderDir.scale(SPEED*pace);
+            next = pos.add(velocity);
+        }
         // If the way is blocked: mine it when it's in the area, otherwise slide or rise around it.
         BlockPos blocker = blockedBy(mc, next);
         if (blocker != null && inArea(blocker) && selected(mc, blocker)) {
@@ -175,7 +198,8 @@ final class AreaMiningController {
             velocity = Vec3.ZERO; next = pos;
             if (!blocker.equals(target)) { target = blocker; ticksOnTarget = 0; }
         } else if (blocker != null) {
-            Vec3[] ways = { new Vec3(velocity.x, 0, 0), new Vec3(0, 0, velocity.z), new Vec3(0, SPEED*pace, 0) };
+            Vec3[] ways = { new Vec3(velocity.x, 0, 0), new Vec3(0, 0, velocity.z), new Vec3(0, SPEED*pace, 0),
+                    new Vec3(-velocity.z, 0, velocity.x), new Vec3(velocity.z, 0, -velocity.x), new Vec3(0, -SPEED*pace, 0) };
             velocity = Vec3.ZERO;
             for (Vec3 way : ways)
                 if (way.lengthSqr() > 1.0e-4 && blockedBy(mc, pos.add(way)) == null) { velocity = way; break; }
@@ -183,7 +207,7 @@ final class AreaMiningController {
         }
 
         // Move by velocity so the game interpolates between ticks (setPos looked like micro steps).
-        if (!mc.player.getAbilities().mayfly || (pos.y - minY < 0.6 && target.getY() <= minY+3)) {
+        if (!mc.player.getAbilities().mayfly || (travel == 0 && wander == 0 && pos.y - minY < 0.6 && target.getY() <= minY+3)) {
             setFlying(mc, false);
             mc.player.setDeltaMovement(velocity.x, mc.player.getDeltaMovement().y, velocity.z);
             expected = new Vec3(next.x, pos.y, next.z);
@@ -327,7 +351,7 @@ final class AreaMiningController {
         minZ=Math.min(first.getZ(),second.getZ()); maxZ=Math.max(first.getZ(),second.getZ());
         long volume=(long)(maxX-minX+1)*(maxY-minY+1)*(maxZ-minZ+1);
         if(volume>32768L){say.accept("§c[Flight Route] Area too large (maximum 32,768 blocks).§r");return;}
-        target=null; resting=false; lastSpot=null; stuckTicks=0; lastCount=0; missTicks=0; skipped.clear(); velocity=Vec3.ZERO; skipsInRow=0; sinceMined=0; travel=0; retries=0; dead.clear(); broken.clear(); expected=null; pace=1.0; pause=0;
+        target=null; resting=false; lastSpot=null; stuckTicks=0; lastCount=0; missTicks=0; skipped.clear(); velocity=Vec3.ZERO; skipsInRow=0; sinceMined=0; travel=0; wander=0; retries=0; dead.clear(); broken.clear(); expected=null; pace=1.0; pause=0;
         originalFlying=mc.player.getAbilities().flying; enabled=true;
         say.accept("§a[Flight Route] Flight started. M to stop.§r");
     }
