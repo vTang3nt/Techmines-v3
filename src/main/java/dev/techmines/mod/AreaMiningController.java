@@ -34,6 +34,9 @@ final class AreaMiningController {
     private int minX, maxX, minY, maxY, minZ, maxZ;
     private boolean enabled, originalFlying, bDown, vDown, mDown, nDown, uDown;
     private long window;
+    private int timerMinutes;   // 0 means no limit
+    private boolean iDown;
+    private int timerStart;
     private int ticks, noProgress, noHit, pause;
     private double pace = 1.0;
     private Vec3 velocity = Vec3.ZERO, expected, restPos;
@@ -48,11 +51,17 @@ final class AreaMiningController {
     }
 
     void tick(Minecraft mc) {
-        if (mc.player == null || mc.level == null) { enabled = false; bDown=vDown=mDown=nDown=uDown=false; return; }
+        if (mc.player == null || mc.level == null) { enabled = false; bDown=vDown=mDown=nDown=uDown=iDown=false; return; }
         keys(mc);
         if (!enabled) return;
         if (menuOpen(mc)) { mc.options.keyAttack.setDown(false); expected = null; return; }
         ticks++;
+        if (timerMinutes > 0 && ticks - timerStart >= timerMinutes * 60 * 20) { // 20 ticks a second
+            if (restPos != null && restPos.subtract(mc.player.position()).length() > 0.15) { rest(mc); return; }
+            if (restPos != null) { mc.player.setDeltaMovement(Vec3.ZERO); turnTowards(mc, restYaw, restPitch); }
+            stop(mc, "Timer finished.");
+            return;
+        }
 
         Vec3 pos = mc.player.position();
         // Lag back: wait a second, then carry on a bit slower.
@@ -78,6 +87,20 @@ final class AreaMiningController {
         }
         move(mc, pos);
         look(mc);
+    }
+
+    // 0 turns it off. Changing it while running restarts the countdown.
+    void setTimer(int minutes) {
+        timerMinutes = minutes;
+        timerStart = ticks;
+        say.accept("§a[Flight Route] Timer: " + (minutes == 0 ? "off" : minutes + " minutes") + "§r");
+    }
+
+    // Countdown text for the HUD, or null when there's nothing to show.
+    String timerText() {
+        if (!enabled || timerMinutes == 0) return null;
+        int seconds = Math.max(0, timerMinutes * 60 - (ticks - timerStart) / 20);
+        return String.format("Mining timer %d:%02d", seconds / 60, seconds % 60);
     }
 
     private void idle(Minecraft mc) {
@@ -213,7 +236,12 @@ final class AreaMiningController {
 
     private void keys(Minecraft mc) {
         long h = windowHandle(mc);
-        if (h == 0 || menuOpen(mc)) { bDown=vDown=mDown=nDown=uDown=false; return; }
+        if (h == 0 || menuOpen(mc)) { bDown=vDown=mDown=nDown=uDown=iDown=false; return; }
+        boolean i = GLFW.glfwGetKey(h, GLFW.GLFW_KEY_I) == GLFW.GLFW_PRESS;
+        if (i && !iDown) {
+            setTimer(timerMinutes == 0 ? 30 : timerMinutes == 30 ? 60 : timerMinutes == 60 ? 120 : 0);
+        }
+        iDown=i;
         boolean b = GLFW.glfwGetKey(h, GLFW.GLFW_KEY_B) == GLFW.GLFW_PRESS;
         boolean v = GLFW.glfwGetKey(h, GLFW.GLFW_KEY_V) == GLFW.GLFW_PRESS;
         boolean m = GLFW.glfwGetKey(h, GLFW.GLFW_KEY_M) == GLFW.GLFW_PRESS;
@@ -253,7 +281,7 @@ final class AreaMiningController {
         minZ=Math.min(first.getZ(),second.getZ()); maxZ=Math.max(first.getZ(),second.getZ());
         if ((long)(maxX-minX+1)*(maxY-minY+1)*(maxZ-minZ+1) > 32768L) { say.accept("§c[Flight Route] Area too large (maximum 32,768 blocks).§r"); return; }
         target = null; aimed = null; ignored.clear(); velocity = Vec3.ZERO; expected = null;
-        pace = 1.0; pause = 0; noProgress = 0; noHit = 0;
+        pace = 1.0; pause = 0; ticks = 0; timerStart = 0; noProgress = 0; noHit = 0;
         originalFlying = mc.player.getAbilities().flying; enabled = true;
         say.accept("§a[Flight Route] Flight started. M to stop.§r");
     }
