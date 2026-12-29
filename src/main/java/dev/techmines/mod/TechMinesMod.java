@@ -89,12 +89,25 @@ public final class TechMinesMod implements ClientModInitializer {
 
         // HUD overlay, drawn after the vanilla HUD
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("techmines", "hud"), (graphics, delta) -> {
-            try { HudRenderer.render(graphics); } catch (Throwable t) { warnHudOnce(t); }
+            try {
+                HudRenderer.render(graphics);
+                String left = areaMining.timerText();
+                if (left != null) graphics.text(Minecraft.getInstance().font, left, 4, graphics.guiHeight() - 12, 0xFF55FFFF, true);
+            } catch (Throwable t) { warnHudOnce(t); }
         });
 
         // /tm and /techmines are handled here and never sent to the server
         ClientSendMessageEvents.ALLOW_COMMAND.register(command -> {
             if (!TmCommands.isTmCommand(command)) return true;
+            // /tm minetimer <minutes|off> belongs to the miner, so it is handled here.
+            String[] words = command.trim().split("\\s+");
+            if (words.length >= 2 && words[1].equalsIgnoreCase("minetimer")) {
+                String value = words.length == 3 ? words[2] : "";
+                if (value.equalsIgnoreCase("off")) areaMining.setTimer(0);
+                else if (value.matches("[0-9]{1,4}")) areaMining.setTimer(Integer.parseInt(value));
+                else READOUT.add("\u00A7b[TechMines]\u00A7r Usage: /tm minetimer <minutes|off>");
+                return false;
+            }
             try {
                 READOUT.addAll(TmCommands.run(command, core, new TmCommands.FishControl() {
                     @Override public void toggle() { fishing.requestToggle(); }
